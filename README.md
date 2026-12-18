@@ -8,6 +8,18 @@ The physical GPIO21 button switches stops. Hold it for two seconds to open Wi-Fi
 
 The board sleeps until a button is pressed and may disappear from Windows serial ports. It has no timed refresh. To enter upload mode, hold BOOT, press and release RST, then release BOOT.
 
+## Battery checks
+
+The dashboard uses button-only EXT1 wake. The T5 S3 v2.3 and v2.4 schematics show external pull-ups R8 and R46 on GPIO21 and GPIO0. The firmware lets the ESP32 shut down RTC peripherals during sleep. It checks the optional GT911 touch controller at both I²C addresses before sending its sleep command. Setup closes after five minutes without a page request or save. Hold the station button for two seconds to reopen it.
+
+Compare against the previous firmware on the same board.
+
+1. With USB disconnected, measure current in series with the battery after the screen settles. Watch for unexpected wakeups over several minutes. A battery percentage change alone is inconclusive because the display estimates charge from voltage.
+2. Check BOOT refresh, GPIO21 station switching, and long-press setup after sleep. Let setup time out and check both buttons again. If a button is held low at sleep entry it can be excluded until the other button or RST wakes the board.
+3. For active time, use 115200 baud serial logs. Compare repeated refreshes with the same Wi-Fi and weather cache state. The first connection learns the channel. Repeat after changing the router channel to verify recovery. USB changes the power conditions, so measure energy separately on battery power.
+
+Reference hardware files are in the [LilyGo-EPD47 schematics](https://github.com/Xinyuan-LilyGO/LilyGo-EPD47/tree/esp32s3/schematic). The [vendor demo](https://github.com/Xinyuan-LilyGO/LilyGo-EPD47/blob/esp32s3/examples/demo/demo.ino) also puts the touch controller to sleep.
+
 ## Project
 
 - `apps/Dashboard` is the current dashboard.
