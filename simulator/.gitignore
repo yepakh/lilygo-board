@@ -1,0 +1,5 @@
+dashboard.dll
+dashboard_render.inc
+*.o
+__pycache__/
+sample.json
