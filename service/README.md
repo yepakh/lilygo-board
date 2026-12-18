@@ -1,19 +1,32 @@
 # Firmware delivery
 
-The server serves an ESP32-S3 **application** binary at `/firmware.bin`. Run Python 3.8 or newer on a machine on the board's LAN:
+A local web interface stores firmware binaries and their plain-text configuration templates. Run Python 3.8 or newer:
 
 ```powershell
-python service/server.py --image C:\path\to\Dashboard.ino.bin --host 0.0.0.0 --port 8080
+python service/server.py --data firmware-data.sqlite3 --host 0.0.0.0 --port 8080
 ```
 
-Allow the port through the host firewall and use the host's LAN IP in the updater configuration. Replace the image by an atomic rename while the service is running; do not overwrite it in place during a download. A missing image returns HTTP 503.
+Open `http://<server-lan-ip>:8080` in a browser. Save an ESP32-S3 application `.bin` and an optional text template. A placeholder such as `{{stop_id}}` creates a field when the firmware is selected. Fill in the fields and choose **Apply firmware**. The resulting text and image are saved together as a deployment, ready for the board. Templates and rendered configuration are limited to 2048 UTF-8 bytes; firmware is limited to 3 MiB. An empty template is supported.
+
+The SQLite database contains firmware and configuration values, potentially including secrets. Keep it private, back it up securely, and set appropriate filesystem permissions. The database is plaintext. This service is for one shared active deployment; it does not target individual boards. Every board using it receives the same deployment. Applying a deployment makes it available; the initial updater polls every 30 seconds until it can install one. Historical deployments are retained so an in-progress download always receives the matching image.
 
 ## Flash the initial updater
 
-1. Copy `apps/FirmwareUpdater/config.example.h` to `config.h` in the same folder and set Wi-Fi credentials and the server URL. Keep `config.h` private.
-2. Compile and upload the updater over USB with ESP32 Arduino core 2.0.17, board `esp32:esp32:esp32s3:CDCOnBoot=cdc,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,PSRAM=opi`. This partition scheme provides two 3 MB OTA application slots. Hold BOOT, tap RST and release BOOT if upload mode is needed.
-3. Compile the target application using **the same board and partition scheme**. Serve its `.ino.bin` application image, not its bootloader, partition table, or merged image. The binary must fit in an OTA slot. Open the serial monitor at 115200 baud to see progress/errors. The updater retries every 30 seconds and reboots into the downloaded application after a successful flash.
+1. Copy `apps/FirmwareUpdater/config.example.h` to `config.h` in the same folder and set Wi-Fi credentials and `SERVICE_URL` to the server's LAN address. Keep `config.h` private. Install ArduinoJson 6.21.5 and ESP32 Arduino core 2.0.17.
+2. Compile and upload the updater over USB using board `esp32:esp32:esp32s3:CDCOnBoot=cdc,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,PSRAM=opi`. This layout provides two 3 MiB OTA application slots. Hold BOOT, tap RST and release BOOT if upload mode is needed.
+3. Compile target applications with the same board and partition scheme. Upload the `.ino.bin` application image, not the bootloader, partition table, or merged image. Open the serial monitor at 115200 baud for status. Failed downloads retry; a successful download reboots into the new application.
 
-The first USB upload installs the bootloader and partition table as well as the updater. OTA replaces the updater with the downloaded application; that application must implement OTA itself to receive further updates. Changing partition layouts requires another USB installation. Downloads that fail leave the updater bootable.
+Before installing the image, the updater saves its rendered configuration as a UTF-8 string in ESP32 Preferences namespace `fwconfig`, key `config`. A target application must explicitly read and interpret this text; arbitrary existing firmware cannot automatically consume it. For example:
 
-**Security:** this initial implementation uses unauthenticated HTTP. Run it only on a trusted, isolated LAN: anyone able to alter the server or network traffic can install arbitrary firmware. Do not expose it to the internet. TLS with verified certificates and authenticated/signed releases are needed before use on untrusted networks.
+```cpp
+#include <Preferences.h>
+Preferences prefs;
+prefs.begin("fwconfig", true);
+String config = prefs.getString("config", "");
+prefs.end();
+// Parse config according to this application's template.
+```
+
+The updater is replaced by the downloaded application. Further updates require OTA support in that application; changing partition layouts requires another USB installation. The configuration is stored before the update and can remain on the device if the download fails.
+
+**Security:** the UI, firmware, and configuration use unauthenticated HTTP and are stored unencrypted. Anyone with LAN access can read configuration or change the firmware. Use only on a trusted, isolated network, never expose the service to the internet, and do not use sensitive credentials until authenticated transport and protected storage are implemented.

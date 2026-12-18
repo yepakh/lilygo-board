@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Firmware manager</title>
+<style>
+:root { font-family: system-ui, sans-serif; color: #202b38; background: #f3f5f7; } body { max-width: 760px; margin: 2rem auto; padding: 0 1rem; } h1 { margin-bottom: .3rem; } section { background: white; border: 1px solid #d5dce3; border-radius: 10px; padding: 1.3rem; margin: 1rem 0; } label { display: block; font-weight: 600; margin: 1rem 0 .3rem; } input, select, textarea, button { box-sizing: border-box; font: inherit; } input:not([type=file]), select, textarea { width: 100%; padding: .6rem; border: 1px solid #aebac7; border-radius: 5px; } textarea { min-height: 9rem; font-family: monospace; } button { background: #175cd3; color: white; padding: .65rem 1rem; border: 0; border-radius: 5px; cursor: pointer; margin-top: 1rem; } button:disabled { opacity: .5; } small, .hint { color: #526170; } #message { white-space: pre-wrap; } pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #f3f5f7; padding: .8rem; }
+</style>
+</head>
+<body>
+<h1>Firmware manager</h1><p class="hint">Save firmware, then apply it with its configuration.</p>
+<p id="message" role="status" aria-live="polite"></p>
+<section><h2>Save firmware</h2><form id="upload">
+<label for="name">Name</label><input id="name" maxlength="120" required>
+<label for="image">Application binary (.bin)</label><input id="image" type="file" accept=".bin,application/octet-stream" required>
+<label for="template">Configuration template</label><textarea id="template" placeholder="wifi_name={{ssid}}&#10;refresh_seconds={{interval}}"></textarea>
+<small>Plain text. Use {{variable_name}} for values entered when applying. Maximum rendered size: 2048 UTF-8 bytes.</small><br>
+<button type="submit">Save firmware</button></form></section>
+<section><h2>Apply firmware</h2><form id="apply">
+<label for="release">Firmware</label><select id="release" required></select>
+<div id="fields"></div><p class="hint">Configuration template</p><pre id="preview"></pre>
+<button type="submit" id="apply-button">Apply firmware</button></form></section>
+<script>
+const $ = id => document.getElementById(id);
+let releases = [];
+async function request(path, data) {
+  const response = await fetch(path, data === undefined ? {} : {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)});
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || 'Request failed');
+  return result;
+}
+function show(text) { $('message').textContent = text; }
+function selected() { return releases.find(item => String(item.id) === $('release').value); }
+function render() {
+  const item = selected(); $('fields').replaceChildren(); $('preview').textContent = item ? item.template : '';
+  $('apply-button').disabled = !item;
+  if (!item) return;
+  const names = [...new Set([...item.template.matchAll(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g)].map(match => match[1]))];
+  for (const name of names) {
+    const label = document.createElement('label'); label.textContent = name; label.htmlFor = 'variable-' + name;
+    const field = document.createElement('input'); field.id = label.htmlFor; field.dataset.variable = name;
+    $('fields').append(label, field);
+  }
+}
+async function refresh() {
+  releases = await request('/api/firmware'); $('release').replaceChildren();
+  for (const item of releases) { const option = document.createElement('option'); option.value = item.id; option.textContent = item.name; $('release').append(option); }
+  render();
+}
+$('release').addEventListener('change', render);
+$('upload').addEventListener('submit', async event => {
+  event.preventDefault();
+  try {
+    const file = $('image').files[0]; if (file.size > 3 * 1024 * 1024) throw new Error('Firmware must be at most 3 MiB');
+    const encoded = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result.split(',')[1]); reader.onerror = () => reject(new Error('Could not read the file')); reader.readAsDataURL(file); });
+    await request('/api/firmware', {name:$('name').value, template:$('template').value, image:encoded});
+    $('upload').reset(); await refresh(); show('Firmware saved. Select it below and apply it.');
+  } catch (error) { show(error.message); }
+});
+$('apply').addEventListener('submit', async event => {
+  event.preventDefault();
+  try {
+    const values = {}; for (const field of $('fields').querySelectorAll('input')) values[field.dataset.variable] = field.value;
+    const deployment = await request('/api/deployment', {firmware_id:Number($('release').value), values});
+    show('Firmware applied. Deployment ' + deployment.id + ' is ready for the board.');
+  } catch (error) { show(error.message); }
+});
+refresh().catch(error => show(error.message));
+</script></body></html>

@@ -1,40 +1,130 @@
-"""Serve one ESP32 application image on a trusted local network."""
+"""Local firmware library and deployment service. Run only on a trusted LAN."""
 import argparse
+import base64
+import binascii
+from contextlib import contextmanager, closing
+import json
+import re
+import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+MAX_IMAGE = 3 * 1024 * 1024
+MAX_CONFIG = 2048
+MAX_REQUEST = 5 * 1024 * 1024
+VARIABLE = re.compile(r'\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}')
+
+
+def init_db(path):
+    with sqlite3.connect(path) as db:
+        db.executescript('''
+            CREATE TABLE IF NOT EXISTS firmware (
+                id INTEGER PRIMARY KEY, name TEXT NOT NULL, image BLOB NOT NULL, template TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS deployments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, image BLOB NOT NULL, config TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS active (id INTEGER NOT NULL);
+        ''')
+
 
 class Handler(BaseHTTPRequestHandler):
+    @contextmanager
+    def db(self):
+        with closing(sqlite3.connect(self.server.db_path, timeout=10)) as connection:
+            connection.row_factory = sqlite3.Row
+            with connection:
+                yield connection
+
+    def reply(self, status, data, content_type='application/json; charset=utf-8'):
+        if isinstance(data, (dict, list)):
+            data = json.dumps(data).encode('utf-8')
+        elif isinstance(data, str):
+            data = data.encode('utf-8')
+        self.send_response(status)
+        self.send_header('Content-Type', content_type)
+        self.send_header('Content-Length', str(len(data)))
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        self.wfile.write(data)
+
     def do_GET(self):
-        if self.path != '/firmware.bin':
-            self.send_error(404)
-            return
+        if self.path == '/':
+            return self.reply(200, (Path(__file__).parent / 'index.html').read_bytes(), 'text/html; charset=utf-8')
+        with self.db() as db:
+            if self.path == '/api/firmware':
+                rows = db.execute('SELECT id, name, template FROM firmware ORDER BY id DESC').fetchall()
+                return self.reply(200, [dict(row) for row in rows])
+            if self.path == '/api/deployment':
+                row = db.execute('SELECT d.id, d.config FROM deployments d JOIN active a ON a.id=d.id').fetchone()
+                if row:
+                    return self.reply(200, dict(row))
+                return self.reply(404, {'error': 'No firmware has been applied'})
+            match = re.fullmatch(r'/api/deployments/([0-9]+)/firmware.bin', self.path)
+            if match:
+                row = db.execute('SELECT image FROM deployments WHERE id=?', (int(match.group(1)),)).fetchone()
+                if row:
+                    return self.reply(200, row['image'], 'application/octet-stream')
+        self.reply(404, {'error': 'Not found'})
+
+    def do_POST(self):
         try:
-            with self.server.image.open('rb') as image:
-                size = image.seek(0, 2)
-                image.seek(0)
-                if not size:
-                    self.send_error(503, 'Firmware image is empty')
-                    return
-                self.send_response(200)
-                self.send_header('Content-Type', 'application/octet-stream')
-                self.send_header('Content-Length', str(size))
-                self.end_headers()
-                while chunk := image.read(65536):
-                    self.wfile.write(chunk)
-        except FileNotFoundError:
-            self.send_error(503, 'Firmware image not found')
+            length = int(self.headers.get('Content-Length', '0'))
+            if length <= 0 or length > MAX_REQUEST:
+                return self.reply(413, {'error': 'Request too large or empty'})
+            data = json.loads(self.rfile.read(length).decode('utf-8'))
+            if not isinstance(data, dict):
+                raise ValueError('Expected an object')
+            with self.db() as db:
+                if self.path == '/api/firmware':
+                    name, template, image = data.get('name'), data.get('template'), data.get('image')
+                    if not isinstance(name, str) or not name.strip() or len(name) > 120:
+                        raise ValueError('Enter a name of up to 120 characters')
+                    if not isinstance(template, str) or len(template.encode('utf-8')) > MAX_CONFIG:
+                        raise ValueError('Template must be at most 2048 UTF-8 bytes')
+                    if not isinstance(image, str) or len(image) > ((MAX_IMAGE + 2) // 3) * 4:
+                        raise ValueError('Firmware must be at most 3 MiB')
+                    image = base64.b64decode(image, validate=True)
+                    if not image or len(image) > MAX_IMAGE:
+                        raise ValueError('Firmware must be between 1 byte and 3 MiB')
+                    cursor = db.execute('INSERT INTO firmware (name,image,template) VALUES (?,?,?)', (name.strip(), image, template))
+                    db.commit()
+                    return self.reply(201, {'id': cursor.lastrowid})
+                if self.path == '/api/deployment':
+                    firmware_id, values = data.get('firmware_id'), data.get('values')
+                    if type(firmware_id) is not int or not isinstance(values, dict):
+                        raise ValueError('Select firmware and enter its variables')
+                    row = db.execute('SELECT image, template FROM firmware WHERE id=?', (firmware_id,)).fetchone()
+                    if row is None:
+                        return self.reply(404, {'error': 'Firmware not found'})
+                    names = set(VARIABLE.findall(row['template']))
+                    if set(values) != names or any(not isinstance(value, str) for value in values.values()):
+                        raise ValueError('Provide a value for every template variable')
+                    config = VARIABLE.sub(lambda match: values[match.group(1)], row['template'])
+                    if '\x00' in config:
+                        raise ValueError('Configuration cannot contain NUL characters')
+                    if len(config.encode('utf-8')) > MAX_CONFIG:
+                        raise ValueError('Rendered configuration exceeds 2048 UTF-8 bytes')
+                    cursor = db.execute('INSERT INTO deployments (image,config) VALUES (?,?)', (row['image'], config))
+                    db.execute('DELETE FROM active')
+                    db.execute('INSERT INTO active (id) VALUES (?)', (cursor.lastrowid,))
+                    db.commit()
+                    return self.reply(201, {'id': cursor.lastrowid})
+            self.reply(404, {'error': 'Not found'})
+        except (ValueError, UnicodeError, binascii.Error, json.JSONDecodeError) as error:
+            self.reply(400, {'error': str(error)})
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--image', type=Path, required=True, help='ESP32 application .bin')
+    parser.add_argument('--data', type=Path, default=Path('firmware-data.sqlite3'), help='SQLite data file')
     parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--port', type=int, default=8080)
     args = parser.parse_args()
+    init_db(args.data)
     server = ThreadingHTTPServer((args.host, args.port), Handler)
-    server.image = args.image
-    print(f'Serving {args.image} on {args.host}:{args.port}', flush=True)
+    server.db_path = args.data
+    print(f'Serving firmware on {args.host}:{args.port}', flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
