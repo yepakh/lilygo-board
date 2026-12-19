@@ -44,6 +44,19 @@ test('add firmware, configure, apply, reload and retrieve the original image', a
   await page.getByLabel('Stop').fill('A\"1\\x');
   await page.getByRole('button',{name:/Apply firmware/}).click();
   await expect(page.getByRole('status')).toHaveText('Integration dashboard is ready for the board.');
+  for (const viewport of [{width:1280, height:800}, {width:375, height:812}]) {
+    await page.setViewportSize(viewport);
+    const [eyebrow, notice, selection] = await Promise.all([
+      page.locator('.eyebrow').boundingBox(),
+      page.getByRole('status').boundingBox(),
+      page.locator('.selection').boundingBox(),
+    ]);
+    expect(eyebrow).toBeTruthy();
+    expect(notice).toBeTruthy();
+    expect(selection).toBeTruthy();
+    expect.soft(notice.y - (eyebrow.y + eyebrow.height), `Eyebrow gap at ${viewport.width}px`).toBeGreaterThanOrEqual(8);
+    expect.soft(selection.y - (notice.y + notice.height), `Selection gap at ${viewport.width}px`).toBeGreaterThanOrEqual(8);
+  }
   await expect(page.getByRole('region', {name:'Active firmware'})).toContainText('Integration dashboard');
   await page.reload();
   await expect(page.getByRole('region', {name:'Active firmware'})).toContainText('Integration dashboard');
