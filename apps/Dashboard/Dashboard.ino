@@ -342,6 +342,47 @@ Weather longitude<input name=lon type=number step=any required min=-180 max=180 
   sleepUntilButton(false);
 }
 
+// Apply a manager deployment once, without changing Wi-Fi credentials.
+void applyManagerConfig() {
+  Preferences incoming;
+  if (!incoming.begin("fwconfig", false)) return;
+  String config = incoming.getString("config", "");
+  if (!config.length()) { incoming.end(); return; }
+  DynamicJsonDocument doc(3072);
+  if (deserializeJson(doc, config) || strcmp(doc["app"] | "", "dashboard") != 0) {
+    incoming.end();
+    return;
+  }
+  const char* names[] = {"latitude", "longitude", "stop_1_id", "stop_1_platform", "stop_2_id", "stop_2_platform"};
+  const char* keys[] = {"lat", "lon", "a", "pa", "b", "pb"};
+  for (const char* name : names) {
+    if (!doc[name].is<const char*>() || !strlen(doc[name].as<const char*>()) || strlen(doc[name].as<const char*>()) > 100) {
+      Serial.println("Invalid Dashboard configuration; keeping previous settings.");
+      incoming.end();
+      return;
+    }
+  }
+  char* end = nullptr;
+  double lat = strtod(doc["latitude"].as<const char*>(), &end);
+  if (!end || *end || !isfinite(lat) || lat < -90 || lat > 90) { incoming.end(); return; }
+  double lon = strtod(doc["longitude"].as<const char*>(), &end);
+  if (!end || *end || !isfinite(lon) || lon < -180 || lon > 180) { incoming.end(); return; }
+  bool saved = true;
+  for (int i = 0; i < 6; ++i) {
+    const char* value = doc[names[i]].as<const char*>();
+    if (prefs.putString(keys[i], value) != strlen(value)) saved = false;
+  }
+  if (saved) {
+    prefs.putBool("stops2026", true);
+    forecastAt = 0;
+    incoming.remove("config");
+    Serial.println("Dashboard configuration applied.");
+  } else {
+    Serial.println("Could not save Dashboard configuration.");
+  }
+  incoming.end();
+}
+
 void setup() {
   const uint64_t wakePins = esp_sleep_get_ext1_wakeup_status();
   rtc_gpio_deinit(GPIO_NUM_21);
@@ -361,6 +402,7 @@ void setup() {
     prefs.putString("pb","4");
     prefs.putBool("stops2026",true);
   }
+  applyManagerConfig();
   page = (uint8_t*)ps_malloc(W*H/2);
   strip = (uint8_t*)ps_malloc(W*stripHeight/2);
   if (!page || !strip) sleepUntilButton(false);

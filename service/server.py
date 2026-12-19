@@ -11,7 +11,8 @@ from pathlib import Path
 
 MAX_IMAGE = 3 * 1024 * 1024
 MAX_CONFIG = 2048
-MAX_REQUEST = 5 * 1024 * 1024
+MAX_PREVIEW = 1024 * 1024
+MAX_REQUEST = 6 * 1024 * 1024
 VARIABLE = re.compile(r'\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}')
 
 
@@ -26,6 +27,9 @@ def init_db(path):
             );
             CREATE TABLE IF NOT EXISTS active (id INTEGER NOT NULL);
         ''')
+        columns = {row[1] for row in db.execute('PRAGMA table_info(firmware)')}
+        if 'preview' not in columns:
+            db.execute('ALTER TABLE firmware ADD COLUMN preview BLOB')
         duplicates = db.execute('SELECT name FROM firmware GROUP BY name HAVING count(*) > 1').fetchall()
         if duplicates:
             raise RuntimeError('Duplicate firmware names exist; resolve them before starting: ' + ', '.join(row[0] for row in duplicates))
@@ -59,8 +63,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, (Path(__file__).parent / page).read_bytes(), 'text/html; charset=utf-8')
         with self.db() as db:
             if self.path == '/api/firmware':
-                rows = db.execute('SELECT id, name, template FROM firmware ORDER BY id DESC').fetchall()
+                rows = db.execute('SELECT id, name, template, (preview IS NOT NULL) AS has_preview FROM firmware ORDER BY id DESC').fetchall()
                 return self.reply(200, [dict(row) for row in rows])
+            match = re.fullmatch(r'/api/firmware/([0-9]+)/preview.png', self.path)
+            if match:
+                row = db.execute('SELECT preview FROM firmware WHERE id=?', (int(match.group(1)),)).fetchone()
+                if row and row['preview']:
+                    return self.reply(200, row['preview'], 'image/png')
+                return self.reply(404, {'error': 'Preview not available'})
             if self.path == '/api/deployment':
                 row = db.execute('SELECT d.id, d.config FROM deployments d JOIN active a ON a.id=d.id').fetchone()
                 if row:
@@ -107,7 +117,14 @@ class Handler(BaseHTTPRequestHandler):
                     image = base64.b64decode(image, validate=True)
                     if not image or len(image) > MAX_IMAGE:
                         raise ValueError('Firmware must be between 1 byte and 3 MiB')
-                    db.execute('INSERT INTO firmware (name,image,template) VALUES (?,?,?) ON CONFLICT(name) DO UPDATE SET image=excluded.image, template=excluded.template', (name.strip(), image, template))
+                    preview = data.get('preview')
+                    if preview is not None:
+                        if not isinstance(preview, str) or len(preview) > ((MAX_PREVIEW + 2) // 3) * 4:
+                            raise ValueError('Preview must be at most 1 MiB')
+                        preview = base64.b64decode(preview, validate=True)
+                        if len(preview) > MAX_PREVIEW or not preview.startswith(b'\x89PNG\r\n\x1a\n'):
+                            raise ValueError('Preview must be a PNG of at most 1 MiB')
+                    db.execute('INSERT INTO firmware (name,image,template,preview) VALUES (?,?,?,?) ON CONFLICT(name) DO UPDATE SET image=excluded.image, template=excluded.template, preview=COALESCE(excluded.preview, firmware.preview)', (name.strip(), image, template, preview))
                     firmware_id = db.execute('SELECT id FROM firmware WHERE name=?', (name.strip(),)).fetchone()['id']
                     db.commit()
                     return self.reply(201, {'id': firmware_id})

@@ -40,3 +40,7 @@ Firmware names are case-sensitive and unique. Saving an existing name replaces i
 - `DELETE /api/firmware/<id>` deletes a library entry. Existing deployments are retained.
 - `POST /api/deployment` accepts JSON with `firmware_id` and a `values` object mapping template variable names to strings.
 - `GET /api/deployment` returns the active deployment ID and configuration. `GET /api/deployments/<id>/firmware.bin` returns its image.
+
+## Upload a manifest
+
+Run `python service/upload_manifest.py apps/Dashboard/firmware.json --server http://localhost:8081` after building the application. Each JSON manifest contains `name`, `binary`, `config_template` and `preview` paths relative to the manifest. Preview images are PNG files up to 1 MiB. The BusScheduler preview is illustrative because the simulator currently supports only Dashboard. Dashboard reads latitude, longitude, and both stop IDs and platforms from the manager configuration once at startup. Wi-Fi credentials remain in the board setup. BusScheduler does not yet read manager configuration and requires build-time Wi-Fi and stop settings in its private `secrets.h`.
