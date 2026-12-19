@@ -50,8 +50,8 @@ def create_deployment(db, data: dict) -> int:
         raise ValueError('Configuration cannot contain NUL characters')
     if len(config.encode('utf-8')) > MAX_CONFIG:
         raise ValueError('Rendered configuration exceeds 2048 UTF-8 bytes')
-    cursor = db.execute('INSERT INTO deployments (image,config,firmware_name) VALUES (?,?,?)',
-                        (row['image'], config, row['name']))
+    cursor = db.execute('INSERT INTO deployments (image,config,firmware_name,firmware_name_source) VALUES (?,?,?,?)',
+                        (row['image'], config, row['name'], 'confirmed'))
     db.execute('UPDATE firmware SET last_values=? WHERE id=?', (json.dumps(values, ensure_ascii=False), firmware_id))
     db.execute('DELETE FROM active')
     db.execute('INSERT INTO active (id) VALUES (?)', (cursor.lastrowid,))

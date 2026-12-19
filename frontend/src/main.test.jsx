@@ -36,7 +36,7 @@ beforeEach(() => {
       if (url === "/api/firmware")
         return { ok: true, json: async () => structuredClone(entries) };
       if (url === "/api/deployment/status")
-        return { ok: true, json: async () => ({ id: 5, firmware_name: "Other" }) };
+        return { ok: true, json: async () => ({ id: 5, firmware_name: "Other", firmware_name_source: "confirmed" }) };
       if (url === "/api/deployment" && options.method === "POST")
         return { ok: true, json: async () => ({ id: 7 }) };
       throw new Error("Unexpected request: " + url);
@@ -72,6 +72,72 @@ describe("firmware selection", () => {
     await waitFor(() => expect(active.textContent).toContain(expected));
   });
 
+  it("labels a legacy image match as a possible match", async () => {
+    fetch.mockImplementation(async (url) => ({
+      ok: true,
+      json: async () => url === "/api/firmware" ? structuredClone(entries) :
+        { id: 4, firmware_name: "Alias", firmware_name_source: "inferred" },
+    }));
+    render(<App />);
+    await screen.findByText("Possible match: Alias");
+  });
+
+  it("retries status loading without losing the current draft", async () => {
+    let attempts = 0;
+    fetch.mockImplementation(async (url) => {
+      if (url === "/api/firmware")
+        return { ok: true, json: async () => structuredClone(entries) };
+      if (url === "/api/deployment/status" && ++attempts > 1)
+        return { ok: true, json: async () => ({ id: 8, firmware_name: "Other", firmware_name_source: "confirmed" }) };
+      return { ok: false, json: async () => ({ error: "Unavailable" }) };
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByText("Could not load active deployment.");
+    await screen.findByDisplayValue("previous");
+    await user.clear(screen.getByLabelText("Stop"));
+    await user.type(screen.getByLabelText("Stop"), "Draft");
+    await user.click(screen.getByRole("button", { name: /Retry/ }));
+    const active = screen.getByRole("region", { name: "Active firmware" });
+    await waitFor(() => expect(active.textContent).toContain("Other"));
+    expect(screen.getByLabelText("Stop").value).toBe("Draft");
+  });
+
+  it.each([
+    [8, "before", "Other"],
+    [8, "after", "Other"],
+    [5, "after", "Dashboard"],
+  ])("keeps the greatest deployment ID when status %s arrives %s apply", async (id, order, expected) => {
+    let finishStatus, finishApply;
+    const status = new Promise((resolve) => { finishStatus = resolve; });
+    const apply = new Promise((resolve) => { finishApply = resolve; });
+    fetch.mockImplementation(async (url) => {
+      if (url === "/api/firmware")
+        return { ok: true, json: async () => structuredClone(entries) };
+      if (url === "/api/deployment/status") return status;
+      if (url === "/api/deployment") return apply;
+      throw new Error("Unexpected request");
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByDisplayValue("previous");
+    await user.click(screen.getByRole("button", { name: /Apply firmware/ }));
+    await user.selectOptions(screen.getByLabelText("Firmware"), "2");
+    await user.clear(screen.getByLabelText("City"));
+    await user.type(screen.getByLabelText("City"), "Draft");
+    const statusResponse = { ok: true, json: async () => ({
+      id, firmware_name: "Other", firmware_name_source: "confirmed",
+    }) };
+    const applyResponse = { ok: true, json: async () => ({ id: 7 }) };
+    await act(async () => {
+      if (order === "before") { finishStatus(statusResponse); finishApply(applyResponse); }
+      else { finishApply(applyResponse); finishStatus(statusResponse); }
+    });
+    const active = screen.getByRole("region", { name: "Active firmware" });
+    await waitFor(() => expect(active.textContent).toContain(expected));
+    expect(screen.getByLabelText("City").value).toBe("Draft");
+  });
+
   it("shows a status error without treating it as no firmware", async () => {
     fetch.mockImplementation(async (url) => {
       if (url === "/api/firmware")
@@ -80,6 +146,27 @@ describe("firmware selection", () => {
     });
     render(<App />);
     await screen.findByText("Could not load active deployment.");
+  });
+
+  it("keeps the confirmed deployment when a refresh fails", async () => {
+    let reads = 0;
+    fetch.mockImplementation(async (url) => {
+      if (url === "/api/firmware")
+        return { ok: true, json: async () => structuredClone(entries) };
+      if (url === "/api/deployment")
+        return { ok: true, json: async () => ({ id: 7 }) };
+      if (url === "/api/deployment/status" && ++reads === 1)
+        return { ok: true, json: async () => ({ id: 5, firmware_name: "Other", firmware_name_source: "confirmed" }) };
+      return { ok: false, json: async () => ({ error: "Unavailable" }) };
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByText("Other", { selector: "strong" });
+    await user.click(screen.getByRole("button", { name: /Apply firmware/ }));
+    await screen.findByText("Dashboard", { selector: "strong" });
+    await waitFor(() => expect(reads).toBe(2));
+    expect(screen.getByRole("region", { name: "Active firmware" }).textContent).toContain("Dashboard");
+    expect(screen.queryByRole("button", { name: /Retry status/ })).toBeNull();
   });
 
   it("keeps a successful apply when the initial status arrives late", async () => {
@@ -100,7 +187,7 @@ describe("firmware selection", () => {
     const active = screen.getByRole("region", { name: "Active firmware" });
     await waitFor(() => expect(active.textContent).toContain("Dashboard"));
     await act(async () => finishStatus({
-      ok: true, json: async () => ({ id: 5, firmware_name: "Other" }),
+      ok: true, json: async () => ({ id: 5, firmware_name: "Other", firmware_name_source: "confirmed" }),
     }));
     expect(active.textContent).toContain("Dashboard");
     expect(active.textContent).not.toContain("Other");
@@ -143,7 +230,7 @@ describe("firmware selection", () => {
       if (url === "/api/firmware")
         return { ok: true, json: async () => structuredClone(entries) };
       if (url === "/api/deployment/status")
-        return { ok: true, json: async () => ({ id: 5, firmware_name: "Other" }) };
+        return { ok: true, json: async () => ({ id: 5, firmware_name: "Other", firmware_name_source: "confirmed" }) };
       return new Promise((resolve) => { complete = resolve; });
     });
     const user = userEvent.setup();
@@ -173,7 +260,7 @@ describe("firmware selection", () => {
         if (url === "/api/firmware")
           return { ok: true, json: async () => structuredClone(entries) };
         if (url === "/api/deployment/status")
-          return { ok: true, json: async () => ({ id: 5, firmware_name: "Other" }) };
+          return { ok: true, json: async () => ({ id: 5, firmware_name: "Other", firmware_name_source: "confirmed" }) };
         return new Promise((resolve) => { complete = resolve; });
       });
       const user = userEvent.setup();
@@ -218,7 +305,7 @@ describe("firmware selection", () => {
       if (url === "/api/firmware")
         return { ok: true, json: async () => structuredClone(entries) };
       if (url === "/api/deployment/status")
-        return { ok: true, json: async () => ({ id: 5, firmware_name: "Other" }) };
+        return { ok: true, json: async () => ({ id: 5, firmware_name: "Other", firmware_name_source: "confirmed" }) };
       return { ok: false, json: async () => ({ error: "Unavailable" }) };
     });
     const user = userEvent.setup();
