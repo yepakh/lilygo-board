@@ -18,6 +18,11 @@ button = source[start:end]
 start = source.index("  bool requested = esp_reset_reason()")
 end = source.index("\n", source.index("  if (!requested) requested = setupButtonHeld();", start))
 boot = source[start:end]
+# Every path into an installed app must first synchronize legacy Wi-Fi.
+sync = source.index("bool compatible = syncLegacyWifi(legacy, connection);")
+assert sync < source.index('if (state.isKey("pending"))')
+assert sync < source.index("auto fallback =")
+assert sync < source.index("if (action == DeploymentAction::None)")
 start = source.index("  int status = request.GET();")
 end = source.index("  DynamicJsonDocument deployment", start)
 request = source[start:end]

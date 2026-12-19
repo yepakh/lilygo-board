@@ -20,14 +20,38 @@ inline DeploymentAction deploymentAction(DeploymentIdentity current, DeploymentI
 
 inline int nextOtaSlot(int installedSlot) { return installedSlot == 0 ? 1 : 0; }
 
-// Only a fully validated image may be staged. Configuration and boot selection
-// are retried from the persistent pending record after a power interruption.
-template <typename Store>
-bool completeDeployment(Store& store) {
-  if (!store.writeConfig() || !store.selectBoot() || !store.saveInstalled()) {
-    store.restoreConfig();
-    return false;
+// Prefer the selected slot only after validating the complete image.
+template <typename Verifier>
+int findVerifiedSlot(Verifier& verifier, int preferred) {
+  if ((preferred == 0 || preferred == 1) && verifier.verify(preferred)) return preferred;
+  for (int slot = 0; slot < 2; ++slot) {
+    if (slot != preferred && verifier.verify(slot)) return slot;
   }
-  store.clearPending();
-  return true;
+  return -1;
+}
+
+enum class DeploymentCompletion { Installed, RolledBack, RecoveryRequired };
+
+// A failed rollback or journal removal must keep the updater in control.
+template <typename Store>
+DeploymentCompletion rollbackDeployment(Store& store) {
+  bool configRestored = store.restoreConfig();
+  bool bootRestored = store.restoreBoot();
+  if (!configRestored || !bootRestored || !store.clearPending()) return DeploymentCompletion::RecoveryRequired;
+  return DeploymentCompletion::RolledBack;
+}
+
+template <typename Store>
+DeploymentCompletion completeDeployment(Store& store) {
+  if (!store.writeConfig() || !store.selectBoot() || !store.saveInstalled()) {
+    return rollbackDeployment(store);
+  }
+  return store.clearPending() ? DeploymentCompletion::Installed : DeploymentCompletion::RecoveryRequired;
+}
+
+// The installed record is the commit point. Reconcile its configuration if
+// power was lost before the pending journal was removed.
+template <typename Store>
+bool finishCommittedDeployment(Store& store) {
+  return store.writeConfig() && store.clearPending();
 }

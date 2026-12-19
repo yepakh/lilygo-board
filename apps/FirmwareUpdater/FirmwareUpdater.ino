@@ -131,7 +131,12 @@ void setup() {
     showUpdaterStatus("Settings saved. Restarting.");
     ESP.restart();
   }
+  // Every handoff, including unchanged and offline boots, needs the legacy
+  // keys to match the shared setup record.
+  LegacyWifiStore legacy{prefs};
+  bool compatible = syncLegacyWifi(legacy, connection);
   prefs.end();
+  if (!compatible) retry("Cannot synchronize legacy Wi-Fi settings.");
   Preferences state;
   if (!state.begin("updater", false)) retry("Cannot open updater storage.");
   InstalledDeployment installed{};
@@ -141,19 +146,37 @@ void setup() {
 
   // Finish a transaction interrupted after image validation before contacting
   // the manager. The old slot remains intact until the new one is selected.
-  if (readPending(state, *pending)) {
+  if (state.isKey("pending") && !readPending(state, *pending)) {
+    state.end();
+    retry("Cannot read pending deployment.");
+  }
+  if (state.isKey("pending")) {
     if (deploymentAction(installed.identity, pending->installed.identity) == DeploymentAction::None) {
-      state.remove("pending");
+      PendingStore committed{state, *pending, installed};
+      if (!finishCommittedDeployment(committed)) {
+        state.end();
+        retry("Cannot reconcile completed deployment.");
+      }
       state.end();
       startInstalled(installed);
       retry("Cannot start installed firmware.");
     }
-    PendingStore store{state, *pending};
-    if (completeDeployment(store)) installed = pending->installed;
-    else Serial.println("Could not complete pending deployment.");
-    state.end();
-    startInstalled(installed);
-    retry("Cannot start installed firmware.");
+    PendingStore store{state, *pending, installed};
+    DeploymentCompletion result = verifiedOtaSlot(pending->installed.slot)
+        ? completeDeployment(store) : rollbackDeployment(store);
+    if (result == DeploymentCompletion::RecoveryRequired) {
+      state.end();
+      retry("Deployment recovery required.");
+    }
+    if (result == DeploymentCompletion::Installed) {
+      installed = pending->installed;
+      state.end();
+      startInstalled(installed);
+      retry("Cannot start installed firmware.");
+    }
+    // Rollback was verified and the journal retired. Query the manager again
+    // so a replacement deployment can recover from a persistent failure.
+    Serial.println("Pending deployment rolled back.");
   }
 
   auto fallback = [&]() {
@@ -219,20 +242,17 @@ void setup() {
     }
   }
 
-  // Keep the legacy Wi-Fi keys available to independently built older apps.
-  if (!prefs.begin("dashboard", false)) {
-    fallback();
-    retry("Cannot open legacy Wi-Fi storage.");
-  }
-  LegacyWifiStore legacy{prefs};
-  bool compatible = syncLegacyWifi(legacy, connection);
-  prefs.end();
-  if (!compatible || !stageDeployment(state, *pending, next, slot, config)) {
+  if (!stageDeployment(state, *pending, next, slot, config)) {
     fallback();
     retry("Cannot stage deployment; retrying.");
   }
-  PendingStore store{state, *pending};
-  if (!completeDeployment(store)) {
+  PendingStore store{state, *pending, installed};
+  DeploymentCompletion result = completeDeployment(store);
+  if (result == DeploymentCompletion::RecoveryRequired) {
+    state.end();
+    retry("Deployment recovery required.");
+  }
+  if (result == DeploymentCompletion::RolledBack) {
     fallback();
     retry("Cannot complete deployment; retrying.");
   }

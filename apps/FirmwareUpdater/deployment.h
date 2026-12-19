@@ -4,6 +4,7 @@
 #include <Preferences.h>
 #include <WiFi.h>
 #include <esp_ota_ops.h>
+#include <esp_image_format.h>
 #include <LilyGoSetup.h>
 #include <DeploymentPolicy.h>
 #include <UpdaterBootPolicy.h>
@@ -37,11 +38,23 @@ inline bool validOtaSlot(int slot) {
   return part && esp_ota_get_partition_description(part, &desc) == ESP_OK;
 }
 
+inline bool verifiedOtaSlot(int slot) {
+  const esp_partition_t* part = otaSlot(slot);
+  if (!part) return false;
+  esp_partition_pos_t position{part->address, part->size};
+  esp_image_metadata_t metadata{};
+  return esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &position, &metadata) == ESP_OK;
+}
+
+struct OtaVerifier {
+  bool verify(int slot) { return verifiedOtaSlot(slot); }
+};
+
 inline bool readInstalled(Preferences& prefs, InstalledDeployment& installed) {
   if (prefs.getBytesLength("installed") != sizeof installed ||
       prefs.getBytes("installed", &installed, sizeof installed) != sizeof installed ||
       installed.magic != deploymentRecordMagic ||
-      (installed.slot != -1 && !validOtaSlot(installed.slot))) return false;
+      (installed.slot != -1 && !verifiedOtaSlot(installed.slot))) return false;
   return true;
 }
 
@@ -52,14 +65,10 @@ inline bool findInstalled(Preferences& prefs, InstalledDeployment& installed) {
   installed.magic = deploymentRecordMagic;
   installed.slot = -1;
   const esp_partition_t* boot = esp_ota_get_boot_partition();
-  for (int slot = 0; slot < 2; ++slot) {
-    if (boot == otaSlot(slot) && validOtaSlot(slot)) { installed.slot = slot; break; }
-  }
-  if (installed.slot < 0) {
-    for (int slot = 0; slot < 2; ++slot) {
-      if (validOtaSlot(slot)) { installed.slot = slot; break; }
-    }
-  }
+  int preferred = -1;
+  for (int slot = 0; slot < 2; ++slot) if (boot == otaSlot(slot)) preferred = slot;
+  OtaVerifier verifier;
+  installed.slot = findVerifiedSlot(verifier, preferred);
   // Record even an empty installation before writing an OTA slot. An interrupted
   // first download must never be mistaken for an installed app on the next boot.
   return prefs.putBytes("installed", &installed, sizeof installed) == sizeof installed;
@@ -88,21 +97,34 @@ inline bool writeIncomingConfig(const char* config) {
 struct PendingStore {
   Preferences& prefs;
   PendingDeployment& pending;
+  const InstalledDeployment& previous;
   bool writeConfig() { return writeIncomingConfig(pending.config); }
   bool selectBoot() { return setBootSlot(pending.installed.slot); }
   bool saveInstalled() {
     return prefs.putBytes("installed", &pending.installed, sizeof pending.installed) == sizeof pending.installed;
   }
-  void clearPending() { prefs.remove("pending"); }
-  void restoreConfig() {
+  bool clearPending() {
+    return prefs.remove("pending") && !prefs.isKey("pending");
+  }
+  bool restoreBoot() {
+    if (previous.slot >= 0) return setBootSlot(previous.slot);
+    const esp_partition_t* factory = esp_partition_find_first(
+        ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_FACTORY, nullptr);
+    return factory && (esp_ota_get_boot_partition() == factory || esp_ota_set_boot_partition(factory) == ESP_OK);
+  }
+  bool restoreConfig() {
     Preferences incoming;
-    if (!incoming.begin("fwconfig", false)) return;
+    if (!incoming.begin("fwconfig", false)) return false;
+    bool ok;
     if (pending.hadConfig) {
       incoming.putString("config", pending.previousConfig);
+      ok = incoming.isKey("config") && incoming.getString("config") == pending.previousConfig;
     } else {
-      incoming.remove("config");
+      if (incoming.isKey("config")) incoming.remove("config");
+      ok = !incoming.isKey("config");
     }
     incoming.end();
+    return ok;
   }
 };
 
@@ -111,7 +133,7 @@ inline bool readPending(Preferences& prefs, PendingDeployment& pending) {
       prefs.getBytes("pending", &pending, sizeof pending) == sizeof pending &&
       pending.installed.magic == deploymentRecordMagic &&
       pending.config[maxDeploymentConfig] == 0 && pending.previousConfig[maxDeploymentConfig] == 0 &&
-      validOtaSlot(pending.installed.slot);
+      (pending.installed.slot == 0 || pending.installed.slot == 1);
 }
 
 inline bool stageDeployment(Preferences& prefs, PendingDeployment& pending,
