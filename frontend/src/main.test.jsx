@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "./main.jsx";
 
@@ -35,6 +35,8 @@ beforeEach(() => {
     vi.fn(async (url, options) => {
       if (url === "/api/firmware")
         return { ok: true, json: async () => structuredClone(entries) };
+      if (url === "/api/deployment/status")
+        return { ok: true, json: async () => ({ id: 5, firmware_name: "Other" }) };
       if (url === "/api/deployment" && options.method === "POST")
         return { ok: true, json: async () => ({ id: 7 }) };
       throw new Error("Unexpected request: " + url);
@@ -47,6 +49,63 @@ afterEach(() => {
 });
 
 describe("firmware selection", () => {
+  it("shows the active deployment independently of the selected firmware", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    const active = await screen.findByRole("region", { name: "Active firmware" });
+    await waitFor(() => expect(active.textContent).toContain("Other"));
+    await screen.findByDisplayValue("previous");
+    await user.selectOptions(screen.getByLabelText("Firmware"), "2");
+    await user.selectOptions(screen.getByLabelText("Firmware"), "1");
+    expect(active.textContent).toContain("Other");
+  });
+
+  it.each([
+    [{ id: null, firmware_name: null }, "No firmware applied."],
+    [{ id: 4, firmware_name: null }, "Unknown firmware"],
+  ])("shows the appropriate state for %s", async (status, expected) => {
+    fetch.mockImplementation(async (url) =>
+      ({ ok: true, json: async () => url === "/api/firmware" ? structuredClone(entries) : status }),
+    );
+    render(<App />);
+    const active = await screen.findByRole("region", { name: "Active firmware" });
+    await waitFor(() => expect(active.textContent).toContain(expected));
+  });
+
+  it("shows a status error without treating it as no firmware", async () => {
+    fetch.mockImplementation(async (url) => {
+      if (url === "/api/firmware")
+        return { ok: true, json: async () => structuredClone(entries) };
+      return { ok: false, json: async () => ({ error: "Unavailable" }) };
+    });
+    render(<App />);
+    await screen.findByText("Could not load active deployment.");
+  });
+
+  it("keeps a successful apply when the initial status arrives late", async () => {
+    let finishStatus;
+    fetch.mockImplementation(async (url) => {
+      if (url === "/api/firmware")
+        return { ok: true, json: async () => structuredClone(entries) };
+      if (url === "/api/deployment/status")
+        return new Promise((resolve) => { finishStatus = resolve; });
+      if (url === "/api/deployment")
+        return { ok: true, json: async () => ({ id: 7 }) };
+      throw new Error("Unexpected request");
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByDisplayValue("previous");
+    await user.click(screen.getByRole("button", { name: /Apply firmware/ }));
+    const active = screen.getByRole("region", { name: "Active firmware" });
+    await waitFor(() => expect(active.textContent).toContain("Dashboard"));
+    await act(async () => finishStatus({
+      ok: true, json: async () => ({ id: 5, firmware_name: "Other" }),
+    }));
+    expect(active.textContent).toContain("Dashboard");
+    expect(active.textContent).not.toContain("Other");
+  });
+
   it("restores last values, switches defaults, resets, and applies the chosen values", async () => {
     const user = userEvent.setup();
     render(<App />);
@@ -80,13 +139,13 @@ describe("firmware selection", () => {
 
   it("keeps edits on another firmware while an apply completes", async () => {
     let complete;
-    fetch.mockImplementation(async (url) =>
-      url === "/api/firmware"
-        ? { ok: true, json: async () => structuredClone(entries) }
-        : new Promise((resolve) => {
-            complete = resolve;
-          }),
-    );
+    fetch.mockImplementation(async (url) => {
+      if (url === "/api/firmware")
+        return { ok: true, json: async () => structuredClone(entries) };
+      if (url === "/api/deployment/status")
+        return { ok: true, json: async () => ({ id: 5, firmware_name: "Other" }) };
+      return new Promise((resolve) => { complete = resolve; });
+    });
     const user = userEvent.setup();
     render(<App />);
     await screen.findByDisplayValue("previous");
@@ -110,13 +169,13 @@ describe("firmware selection", () => {
     "identifies the submitted firmware after selection changes, success=%s",
     async (success) => {
       let complete;
-      fetch.mockImplementation(async (url) =>
-        url === "/api/firmware"
-          ? { ok: true, json: async () => structuredClone(entries) }
-          : new Promise((resolve) => {
-              complete = resolve;
-            }),
-      );
+      fetch.mockImplementation(async (url) => {
+        if (url === "/api/firmware")
+          return { ok: true, json: async () => structuredClone(entries) };
+        if (url === "/api/deployment/status")
+          return { ok: true, json: async () => ({ id: 5, firmware_name: "Other" }) };
+        return new Promise((resolve) => { complete = resolve; });
+      });
       const user = userEvent.setup();
       render(<App />);
       await screen.findByDisplayValue("previous");
@@ -132,6 +191,8 @@ describe("firmware selection", () => {
         expect(screen.getByRole("status").textContent).toContain("Dashboard"),
       );
       expect(screen.getByLabelText("City").value).toBe("Unfinished");
+      const active = screen.getByRole("region", { name: "Active firmware" });
+      await waitFor(() => expect(active.textContent).toContain(success ? "Dashboard" : "Other"));
       if (!success)
         expect(screen.getByRole("status").textContent).toContain("Unavailable");
     },
@@ -153,11 +214,13 @@ describe("firmware selection", () => {
   });
 
   it("shows a service error without claiming an update succeeded", async () => {
-    fetch.mockImplementation(async (url) =>
-      url === "/api/firmware"
-        ? { ok: true, json: async () => structuredClone(entries) }
-        : { ok: false, json: async () => ({ error: "Unavailable" }) },
-    );
+    fetch.mockImplementation(async (url) => {
+      if (url === "/api/firmware")
+        return { ok: true, json: async () => structuredClone(entries) };
+      if (url === "/api/deployment/status")
+        return { ok: true, json: async () => ({ id: 5, firmware_name: "Other" }) };
+      return { ok: false, json: async () => ({ error: "Unavailable" }) };
+    });
     const user = userEvent.setup();
     render(<App />);
     await screen.findByDisplayValue("previous");

@@ -200,7 +200,24 @@ function FirmwareManagement({
   );
 }
 
-function FirmwareSelection({ items, selected, loading, choose, item }) {
+function ActiveDeployment({ active }) {
+  let detail = "Loading…";
+  if (active.state === "error") detail = "Could not load active deployment.";
+  if (active.state === "ready") {
+    detail = active.id == null ? "No firmware applied." : active.firmware_name || "Unknown firmware";
+  }
+  return (
+    <section className="active-deployment" aria-label="Active firmware" aria-live="polite">
+      <span className="active-label">Active firmware</span>
+      <strong>{detail}</strong>
+      {active.state === "ready" && active.id != null && (
+        <small>Deployment #{active.id} · Selected for the board. Installation is not confirmed.</small>
+      )}
+    </section>
+  );
+}
+
+function FirmwareSelection({ items, selected, loading, choose, item, active }) {
   return (
     <section className="card">
       <div className="section-head">
@@ -213,6 +230,7 @@ function FirmwareSelection({ items, selected, loading, choose, item }) {
           ▤
         </span>
       </div>
+      <ActiveDeployment active={active} />
       <label htmlFor="firmware">Firmware</label>
       <select
         id="firmware"
@@ -329,6 +347,7 @@ export function App() {
   const [items, setItems] = useState([]),
     [selected, setSelected] = useState(""),
     [values, setValues] = useState({});
+  const [active, setActive] = useState({ state: "loading" });
   const [message, setMessage] = useState(""),
     [busy, setBusy] = useState(false),
     [loading, setLoading] = useState(true);
@@ -350,6 +369,22 @@ export function App() {
       .catch((error) => setMessage(error.message))
       .finally(() => setLoading(false));
   }, []);
+  useEffect(() => {
+    if (manage) return;
+    let cancelled = false;
+    api("/api/deployment/status")
+      .then((result) => {
+        if (!cancelled) setActive((current) =>
+          current.state === "loading" ? { state: "ready", ...result } : current,
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setActive((current) =>
+          current.state === "loading" ? { state: "error" } : current,
+        );
+      });
+    return () => { cancelled = true; };
+  }, [manage]);
   const initializedSelection = useRef(null);
   useEffect(() => {
     if (initializedSelection.current === selected) return;
@@ -377,11 +412,12 @@ export function App() {
       const applied = Object.fromEntries(
         names(item.template).map((name) => [name, values[name] || ""]),
       );
-      await api("/api/deployment", {
+      const deployment = await api("/api/deployment", {
         firmware_id: item.id,
         revision: item.revision,
         values: applied,
       });
+      setActive({ state: "ready", id: deployment.id, firmware_name: item.name });
       setItems((current) =>
         current.map((entry) =>
           entry.id === item.id ? { ...entry, last_values: applied } : entry,
@@ -516,7 +552,7 @@ export function App() {
         ) : (
           <div className="selection">
             <FirmwareSelection
-              {...{ items, selected, loading, choose, item }}
+              {...{ items, selected, loading, choose, item, active }}
             />
             <FirmwareConfiguration
               {...{ item, values, setValues, setMessage, apply, busy }}

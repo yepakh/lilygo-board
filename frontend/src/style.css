@@ -3,3 +3,8 @@
 .eyebrow + .selection{margin-top:24px}
 
 .firmware-description{color:#77867b;font-size:13px;line-height:1.5;margin:12px 0 0}.reset-link{background:none;border:0;color:#315d45;padding:12px 0 0;font-size:12px;font-weight:700;cursor:pointer}.reset-link:hover{text-decoration:underline}
+
+.active-deployment{display:grid;gap:4px;padding:13px 15px;border:1px solid #dcebd9;background:#edf5eb;border-radius:10px;color:#345d43;overflow-wrap:anywhere}
+.active-label{font-size:10px;font-weight:700;letter-spacing:.1em;text-transform:uppercase}
+.active-deployment strong{font-size:16px}
+.active-deployment small{font-size:11px;line-height:1.4;color:#52655a}

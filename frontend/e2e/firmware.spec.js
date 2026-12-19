@@ -37,13 +37,16 @@ test('add firmware, configure, apply, reload and retrieve the original image', a
   await page.getByRole('button',{name:'Save firmware'}).click();
   await expect(page.getByRole('status')).toHaveText('Firmware saved.');
   await page.getByRole('link',{name:/Back to dashboard/}).click();
-  await expect(page.getByLabel('Firmware')).toHaveValue('1');
+  await expect(page.getByRole('region', {name:'Active firmware'})).toContainText('No firmware applied.');
+  await expect(page.getByLabel('Firmware', {exact:true})).toHaveValue('1');
   await expect(page.getByAltText('Preview of Integration dashboard')).toBeVisible();
   await expect(page.getByLabel('Stop')).toHaveValue('1');
   await page.getByLabel('Stop').fill('A\"1\\x');
   await page.getByRole('button',{name:/Apply firmware/}).click();
   await expect(page.getByRole('status')).toHaveText('Integration dashboard is ready for the board.');
+  await expect(page.getByRole('region', {name:'Active firmware'})).toContainText('Integration dashboard');
   await page.reload();
+  await expect(page.getByRole('region', {name:'Active firmware'})).toContainText('Integration dashboard');
   await expect(page.getByLabel('Stop')).toHaveValue('A\"1\\x');
   const deployment = await (await request.get(base + '/api/deployment')).json();
   expect(JSON.parse(deployment.config)).toEqual({stop:'A\"1\\x'});
@@ -55,4 +58,6 @@ test('add firmware, configure, apply, reload and retrieve the original image', a
   await page.getByRole('button', {name:'Delete', exact:true}).click();
   await expect(page.getByRole('status')).toHaveText('Firmware deleted.');
   expect(await (await request.get(base + `/api/deployments/${deployment.id}/firmware.bin`)).body()).toEqual(binary);
+  await page.goto(base + '/');
+  await expect(page.getByRole('region', {name:'Active firmware'})).toContainText('Integration dashboard');
 });
