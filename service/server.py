@@ -1,20 +1,18 @@
 """Local firmware library and deployment service. Run only on a trusted LAN."""
 import argparse
-import base64
 import binascii
 from contextlib import contextmanager, closing
 import json
 import mimetypes
 import re
 import sqlite3
+import uuid
+
+from repository import StaleFirmwareError, create_deployment, save_firmware
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-MAX_IMAGE = 3 * 1024 * 1024
-MAX_CONFIG = 2048
-MAX_PREVIEW = 1024 * 1024
 MAX_REQUEST = 6 * 1024 * 1024
-VARIABLE = re.compile(r'\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}')
 
 
 def init_db(path):
@@ -31,9 +29,19 @@ def init_db(path):
         columns = {row[1] for row in db.execute('PRAGMA table_info(firmware)')}
         if 'preview' not in columns:
             db.execute('ALTER TABLE firmware ADD COLUMN preview BLOB')
-        for name, definition in [('description', "TEXT NOT NULL DEFAULT ''"), ('default_values', "TEXT NOT NULL DEFAULT '{}'"), ('last_values', 'TEXT')]:
+        for name, definition in [('description', "TEXT NOT NULL DEFAULT ''"), ('default_values', "TEXT NOT NULL DEFAULT '{}'"), ('last_values', 'TEXT'), ('revision', 'TEXT'), ('config_format', "TEXT NOT NULL DEFAULT 'text'")]:
             if name not in columns:
                 db.execute('ALTER TABLE firmware ADD COLUMN ' + name + ' ' + definition)
+        # The previously shipped Dashboard template was JSON, although older
+        # records had no format field. Preserve text mode for other templates.
+        if 'config_format' not in columns:
+            for firmware_id, template in db.execute('SELECT id, template FROM firmware').fetchall():
+                try:
+                    parsed = json.loads(template)
+                except (ValueError, RecursionError):
+                    continue
+                if isinstance(parsed, dict) and parsed.get('app') == 'dashboard':
+                    db.execute('UPDATE firmware SET config_format=? WHERE id=?', ('json', firmware_id))
         # Older databases allowed duplicate names. Keep the newest name and
         # rename older entries without changing their IDs or image contents.
         occupied = {row[0] for row in db.execute('SELECT name FROM firmware')}
@@ -50,6 +58,8 @@ def init_db(path):
                     counter += 1
                 db.execute('UPDATE firmware SET name=? WHERE id=?', (candidate, firmware_id))
                 occupied.add(candidate)
+        for (firmware_id,) in db.execute('SELECT id FROM firmware WHERE revision IS NULL OR revision = ?', ('',)).fetchall():
+            db.execute('UPDATE firmware SET revision=? WHERE id=?', (uuid.uuid4().hex, firmware_id))
         db.execute('CREATE UNIQUE INDEX IF NOT EXISTS firmware_unique_name ON firmware(name)')
         db.commit()
 
@@ -85,7 +95,7 @@ class Handler(BaseHTTPRequestHandler):
 
         with self.db() as db:
             if self.path == '/api/firmware':
-                rows = db.execute('SELECT id, name, template, description, default_values, last_values, (preview IS NOT NULL) AS has_preview FROM firmware ORDER BY id DESC').fetchall()
+                rows = db.execute('SELECT id, name, template, description, default_values, last_values, revision, config_format, (preview IS NOT NULL) AS has_preview FROM firmware ORDER BY id DESC').fetchall()
                 result = []
                 for row in rows:
                     item = dict(row)
@@ -130,67 +140,16 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError('Expected an object')
             with self.db() as db:
                 if self.path == '/api/firmware':
-                    name, template, image = data.get('name'), data.get('template'), data.get('image')
-                    if not isinstance(name, str) or not name.strip() or len(name) > 120:
-                        raise ValueError('Enter a name of up to 120 characters')
-                    if not isinstance(template, str) or len(template.encode('utf-8')) > MAX_CONFIG:
-                        raise ValueError('Template must be at most 2048 UTF-8 bytes')
-                    if image is None:
-                        existing = db.execute('SELECT image FROM firmware WHERE name=?', (name.strip(),)).fetchone()
-                        if existing is None:
-                            raise ValueError('A firmware image is required for a new name')
-                        image = base64.b64encode(existing['image']).decode('ascii')
-                    if not isinstance(image, str) or len(image) > ((MAX_IMAGE + 2) // 3) * 4:
-                        raise ValueError('Firmware must be at most 3 MiB')
-                    image = base64.b64decode(image, validate=True)
-                    if not image or len(image) > MAX_IMAGE:
-                        raise ValueError('Firmware must be between 1 byte and 3 MiB')
-                    preview = data.get('preview')
-                    if preview is not None:
-                        if not isinstance(preview, str) or len(preview) > ((MAX_PREVIEW + 2) // 3) * 4:
-                            raise ValueError('Preview must be at most 1 MiB')
-                        preview = base64.b64decode(preview, validate=True)
-                        if len(preview) > MAX_PREVIEW or not preview.startswith(b'\x89PNG\r\n\x1a\n'):
-                            raise ValueError('Preview must be a PNG of at most 1 MiB')
-                    existing = db.execute('SELECT description,default_values,last_values FROM firmware WHERE name=?', (name.strip(),)).fetchone()
-                    description = data.get('description', existing['description'] if existing else '')
-                    defaults = data.get('default_values', json.loads(existing['default_values']) if existing else {})
-                    if not isinstance(description, str) or len(description) > 500:
-                        raise ValueError('Description must be at most 500 characters')
-                    names = set(VARIABLE.findall(template))
-                    if not isinstance(defaults, dict) or not set(defaults).issubset(names) or any(not isinstance(value, str) for value in defaults.values()):
-                        raise ValueError('Defaults must contain only template variables with string values')
-                    if len(json.dumps(defaults, ensure_ascii=False).encode('utf-8')) > MAX_CONFIG:
-                        raise ValueError('Default values are too large')
-                    last = json.loads(existing['last_values']) if existing and existing['last_values'] else None
-                    if last is not None:
-                        last = {key: value for key, value in last.items() if key in names}
-                    db.execute('INSERT INTO firmware (name,image,template,preview,description,default_values,last_values) VALUES (?,?,?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET image=excluded.image, template=excluded.template, preview=COALESCE(excluded.preview, firmware.preview), description=excluded.description, default_values=excluded.default_values, last_values=excluded.last_values', (name.strip(), image, template, preview, description, json.dumps(defaults, ensure_ascii=False), json.dumps(last, ensure_ascii=False) if last is not None else None))
-                    firmware_id = db.execute('SELECT id FROM firmware WHERE name=?', (name.strip(),)).fetchone()['id']
+                    firmware_id = save_firmware(db, data)
                     db.commit()
                     return self.reply(201, {'id': firmware_id})
                 if self.path == '/api/deployment':
-                    firmware_id, values = data.get('firmware_id'), data.get('values')
-                    if type(firmware_id) is not int or not isinstance(values, dict):
-                        raise ValueError('Select firmware and enter its variables')
-                    row = db.execute('SELECT image, template FROM firmware WHERE id=?', (firmware_id,)).fetchone()
-                    if row is None:
-                        return self.reply(404, {'error': 'Firmware not found'})
-                    names = set(VARIABLE.findall(row['template']))
-                    if set(values) != names or any(not isinstance(value, str) for value in values.values()):
-                        raise ValueError('Provide a value for every template variable')
-                    config = VARIABLE.sub(lambda match: values[match.group(1)], row['template'])
-                    if '\x00' in config:
-                        raise ValueError('Configuration cannot contain NUL characters')
-                    if len(config.encode('utf-8')) > MAX_CONFIG:
-                        raise ValueError('Rendered configuration exceeds 2048 UTF-8 bytes')
-                    cursor = db.execute('INSERT INTO deployments (image,config) VALUES (?,?)', (row['image'], config))
-                    db.execute('UPDATE firmware SET last_values=? WHERE id=?', (json.dumps(values, ensure_ascii=False), firmware_id))
-                    db.execute('DELETE FROM active')
-                    db.execute('INSERT INTO active (id) VALUES (?)', (cursor.lastrowid,))
+                    deployment_id = create_deployment(db, data)
                     db.commit()
-                    return self.reply(201, {'id': cursor.lastrowid})
+                    return self.reply(201, {'id': deployment_id})
             self.reply(404, {'error': 'Not found'})
+        except StaleFirmwareError as error:
+            self.reply(409, {'error': str(error)})
         except (ValueError, UnicodeError, binascii.Error, json.JSONDecodeError) as error:
             self.reply(400, {'error': str(error)})
 

@@ -39,6 +39,10 @@ class ServiceTests(unittest.TestCase):
         self.temp.cleanup()
 
     def request(self, path, body=None, method=None):
+        if path == '/api/deployment' and body is not None and 'revision' not in body:
+            rows = json.loads(self.request('/api/firmware')[1])
+            match = next((row for row in rows if row['id'] == body.get('firmware_id')), None)
+            body = {**body, 'revision': match['revision'] if match else ''}
         req = Request(self.base + path, data=None if body is None else json.dumps(body).encode(), method=method, headers={'Content-Type': 'application/json'})
         try:
             with urlopen(req, timeout=5) as response:
@@ -120,6 +124,54 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.request('/api/deployment', {'firmware_id': single, 'values': {'value': 'é' * 1024 + 'x'}})[0], 400)
         self.assertEqual(json.loads(self.request('/api/deployment')[1]), accepted)
 
+    def test_stale_selection_cannot_deploy_replacement_or_reused_id(self):
+        first = self.save(name='A')
+        stale = next(x for x in self.list_firmware() if x['id'] == first)['revision']
+        self.assertEqual(self.request('/api/deployment', {'firmware_id': first, 'revision': stale, 'values': {'stop': '1'}})[0], 201)
+        active = json.loads(self.request('/api/deployment')[1])
+        self.request('/api/firmware/%d' % first, method='DELETE')
+        second = self.save(name='B', image=base64.b64encode(b'other').decode())
+        self.assertEqual(self.request('/api/deployment', {'firmware_id': first, 'revision': stale, 'values': {'stop': '1'}})[0], 409)
+        self.assertEqual(json.loads(self.request('/api/deployment')[1]), active)
+        self.assertNotEqual(next(x for x in self.list_firmware() if x['id'] == second)['revision'], stale)
+
+    def test_revision_rejects_stale_replacement_and_missing_revision(self):
+        ident = self.save()
+        original = self.list_firmware()[0]['revision']
+        self.assertEqual(self.request('/api/deployment', {'firmware_id': ident, 'revision': original, 'values': {'stop': '1'}})[0], 201)
+        active = json.loads(self.request('/api/deployment')[1])
+        self.save(image=base64.b64encode(b'changed').decode())
+        self.assertEqual(self.request('/api/deployment', {'firmware_id': ident, 'revision': original, 'values': {'stop': '1'}})[0], 409)
+        self.assertEqual(self.request('/api/deployment', {'firmware_id': ident, 'revision': None, 'values': {'stop': '1'}})[0], 409)
+        self.assertEqual(json.loads(self.request('/api/deployment')[1]), active)
+
+    def test_json_template_renders_strings_and_rejects_bad_json(self):
+        template = (Path(server.__file__).resolve().parents[1] / 'apps/Dashboard/config-template.txt').read_text(encoding='utf-8-sig')
+        values = {'latitude': '51.05', 'longitude': '13.74', 'stop_1_id': '1', 'stop_1_platform': 'A"1\\x', 'stop_2_id': '2', 'stop_2_platform': '4'}
+        ident = self.save(name='json', template=template, config_format='json', default_values=values)
+        revision = next(x for x in self.list_firmware() if x['id'] == ident)['revision']
+        self.assertEqual(self.request('/api/deployment', {'firmware_id': ident, 'revision': revision, 'values': values})[0], 201)
+        active = json.loads(self.request('/api/deployment')[1])
+        self.assertEqual(json.loads(active['config'])['stop_1_platform'], 'A"1\\x')
+        invalid = {**values, 'stop_1_platform': 'é'*1024}
+        self.assertEqual(self.request('/api/deployment', {'firmware_id': ident, 'revision': revision, 'values': invalid})[0], 400)
+        self.assertEqual(json.loads(self.request('/api/deployment')[1]), active)
+        self.assertEqual(next(x for x in self.list_firmware() if x['id'] == ident)['last_values'], values)
+        bad = {'name':'bad-json','template':'{"x":','config_format':'json','image':base64.b64encode(b'x').decode()}
+        self.assertEqual(self.request('/api/firmware', bad)[0], 400)
+
+    def test_json_rendered_utf8_limit_preserves_active_on_failure(self):
+        ident = self.save(name='json-limit', template='{"v":"{{v}}"}', config_format='json', default_values={'v': ''})
+        revision = next(x for x in self.list_firmware() if x['id'] == ident)['revision']
+        data = {'firmware_id': ident, 'revision': revision, 'values': {'v': 'é' * 1020}}
+        self.assertEqual(self.request('/api/deployment', data)[0], 201)
+        active = json.loads(self.request('/api/deployment')[1])
+        self.assertEqual(len(active['config'].encode('utf-8')), 2048)
+        data['values']['v'] += 'x'
+        self.assertEqual(self.request('/api/deployment', data)[0], 400)
+        self.assertEqual(json.loads(self.request('/api/deployment')[1]), active)
+        self.assertEqual(next(x for x in self.list_firmware() if x['id'] == ident)['last_values'], {'v': 'é' * 1020})
+
     def test_preview_and_replacement_preserve_binary(self):
         png = b'\x89PNG\r\n\x1a\nexample'
         ident = self.save(preview=base64.b64encode(png).decode())
@@ -148,6 +200,21 @@ class MigrationTests(unittest.TestCase):
             self.assertEqual([row[2] for row in rows], [b'first', b'second', b'third'])
             self.assertEqual(len({row[1] for row in rows}), 3)
             self.assertEqual(rows[1][1], 'Dashboard')
+            with closing(sqlite3.connect(path)) as db:
+                revisions = db.execute('SELECT revision FROM firmware').fetchall()
+            self.assertTrue(all(row[0] for row in revisions))
+            self.assertEqual(len({row[0] for row in revisions}), 3)
+
+    def test_existing_dashboard_json_template_migrates_to_json_mode(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'old.sqlite3'
+            with closing(sqlite3.connect(path)) as db:
+                db.execute('CREATE TABLE firmware (id INTEGER PRIMARY KEY, name TEXT NOT NULL, image BLOB NOT NULL, template TEXT NOT NULL)')
+                db.execute('INSERT INTO firmware VALUES (1, ?, ?, ?)', ('Dashboard', b'bytes', '{"app":"dashboard","stop_1_platform":"{{platform}}"}'))
+                db.commit()
+            server.init_db(path)
+            with closing(sqlite3.connect(path)) as db:
+                self.assertEqual(db.execute('SELECT config_format FROM firmware').fetchone()[0], 'json')
 
     def test_old_firmware_table_gains_new_columns_without_losing_data(self):
         with tempfile.TemporaryDirectory() as folder:

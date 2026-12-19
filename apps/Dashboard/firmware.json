@@ -11,5 +11,6 @@
     "stop_1_platform": "1",
     "stop_2_id": "33000733",
     "stop_2_platform": "4"
-  }
+  },
+  "config_format": "json"
 }

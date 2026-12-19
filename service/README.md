@@ -38,7 +38,7 @@ Firmware names are case-sensitive and unique. Saving an existing name replaces i
 - `GET /api/firmware` lists firmware IDs, names and templates.
 - `POST /api/firmware` accepts JSON with `name`, `template` and a base64-encoded `image`. An existing name replaces its image and template. Set `image` to `null` to retain the existing binary while updating its template.
 - `DELETE /api/firmware/<id>` deletes a library entry. Existing deployments are retained.
-- `POST /api/deployment` accepts JSON with `firmware_id` and a `values` object mapping template variable names to strings.
+- `POST /api/deployment` accepts JSON with `firmware_id`, the `revision` returned by `GET /api/firmware`, and a `values` object mapping template variable names to strings. A missing or stale revision returns HTTP 409 without changing the active deployment. Refresh the firmware list before retrying.
 - `GET /api/deployment` returns the active deployment ID and configuration. `GET /api/deployments/<id>/firmware.bin` returns its image.
 
 ## Upload a manifest
@@ -58,3 +58,7 @@ Manifests can include a `description` string and `default_values`, an object map
 Run `python -m unittest discover -s service/tests -p "test_*.py"` for the service and manifest uploader. Run `npm test --prefix frontend` for the frontend tests. The tests use temporary databases and mocked frontend requests.
 
 For the end-to-end test, run `npm run build --prefix frontend` then `npm run test:e2e --prefix frontend`. Install Playwright Chromium with `npx playwright install chromium` from `frontend/`, or set `PLAYWRIGHT_BROWSER_PATH` to an installed Chromium-compatible browser. The test starts its own loopback service with a temporary database and synthetic firmware.
+
+Firmware manifests and `POST /api/firmware` accept `config_format` as `text` (default) or `json`. JSON templates must be valid JSON and placeholders may appear only in string values. Values are substituted as strings and serialized safely. Existing Dashboard JSON templates are migrated to JSON mode; other legacy templates remain in text mode. Firmware replacement assigns a new revision, preventing an old selection from deploying a different image. Existing API clients that create deployments must include the current revision.
+
+Dashboard stores settings as a staged record and switches the active slot only after writing and verifying it. The updater still writes incoming configuration before OTA completes, so interrupted OTA and recovery must be verified on hardware.

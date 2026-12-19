@@ -31,7 +31,8 @@ test('add firmware, configure, apply, reload and retrieve the original image', a
   await page.getByLabel('Description').fill('Test display');
   await page.getByLabel('Firmware binary').setInputFiles({name:'fixture.bin',mimeType:'application/octet-stream',buffer:binary});
   await page.getByLabel('Screen preview').setInputFiles({name:'preview.png',mimeType:'image/png',buffer:png});
-  await page.getByLabel('Configuration template').fill('stop={{stop}}');
+  await page.getByLabel('Template format').selectOption('json');
+  await page.getByLabel('Configuration template').fill('{\"stop\":\"{{stop}}\"}');
   await page.getByLabel('Default settings (JSON)').fill('{"stop":"1"}');
   await page.getByRole('button',{name:'Save firmware'}).click();
   await expect(page.getByRole('status')).toHaveText('Firmware saved.');
@@ -39,13 +40,13 @@ test('add firmware, configure, apply, reload and retrieve the original image', a
   await expect(page.getByLabel('Firmware')).toHaveValue('1');
   await expect(page.getByAltText('Preview of Integration dashboard')).toBeVisible();
   await expect(page.getByLabel('Stop')).toHaveValue('1');
-  await page.getByLabel('Stop').fill('4');
+  await page.getByLabel('Stop').fill('A\"1\\x');
   await page.getByRole('button',{name:/Apply firmware/}).click();
-  await expect(page.getByRole('status')).toHaveText('Firmware is ready for the board.');
+  await expect(page.getByRole('status')).toHaveText('Integration dashboard is ready for the board.');
   await page.reload();
-  await expect(page.getByLabel('Stop')).toHaveValue('4');
+  await expect(page.getByLabel('Stop')).toHaveValue('A\"1\\x');
   const deployment = await (await request.get(base + '/api/deployment')).json();
-  expect(deployment.config).toBe('stop=4');
+  expect(JSON.parse(deployment.config)).toEqual({stop:'A\"1\\x'});
   const response = await request.get(base + `/api/deployments/${deployment.id}/firmware.bin`);
   expect(await response.body()).toEqual(binary);
 });
