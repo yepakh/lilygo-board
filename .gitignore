@@ -59,3 +59,18 @@ secrets.h
 
 # build
 build/
+
+apps/FirmwareUpdater/config.h
+__pycache__/
+
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+
+# Frontend dependencies and generated assets
+frontend/node_modules/
+service/frontend-dist/
+
+frontend/test-results/
+frontend/playwright-report/

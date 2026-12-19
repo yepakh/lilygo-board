@@ -10,6 +10,8 @@
 #include "utilities.h"
 #include "roots.h"
 #include "display.h"
+#include "manager_config.h"
+#include "settings_storage.h"
 
 constexpr int maxDepartures = 6;
 RTC_DATA_ATTR int stop = 0;
@@ -17,6 +19,39 @@ RTC_DATA_ATTR int lastChannel = 0;
 RTC_DATA_ATTR time_t forecastAt = 0;
 RTC_DATA_ATTR int degrees, rain, weatherCode;
 Preferences prefs;
+DynamicJsonDocument dashboardSettings(3072);
+
+struct DashboardSettingsStore {
+  unsigned char activeSlot() { return prefs.getUChar("settingssel", 0) == 1 ? 1 : 0; }
+  const char* key(unsigned char slot) { return slot ? "settings1" : "settings0"; }
+  bool writeSlot(unsigned char slot, const char* value) {
+    return prefs.putString(key(slot), value) == strlen(value);
+  }
+  bool slotMatches(unsigned char slot, const char* value) {
+    return prefs.getString(key(slot), "") == value;
+  }
+  bool setActive(unsigned char slot) {
+    return prefs.putUChar("settingssel", slot) == sizeof(unsigned char)
+      && activeSlot() == slot;
+  }
+};
+
+void loadDashboardSettings() {
+  DashboardSettingsStore store;
+  String record = prefs.getString(store.key(store.activeSlot()), "");
+  dashboardSettings.clear();
+  if (record.length() && deserializeJson(dashboardSettings, record)) dashboardSettings.clear();
+}
+
+String dashboardSetting(const char* key, const String& fallback = "") {
+  const char* storedKeys[] = {"lat", "lon", "a", "pa", "b", "pb"};
+  const char* jsonKeys[] = {"latitude", "longitude", "stop_1_id", "stop_1_platform", "stop_2_id", "stop_2_platform"};
+  for (int i = 0; i < 6; ++i) {
+    if (!strcmp(key, storedKeys[i]) && dashboardSettings[jsonKeys[i]].is<const char*>())
+      return dashboardSettings[jsonKeys[i]].as<String>();
+  }
+  return prefs.getString(key, fallback);
+}
 String ids[2], platforms[2], station, status;
 struct Bus {
   String line, destination;
@@ -90,8 +125,8 @@ void weather() {
   if (forecastAt && time(nullptr) - forecastAt < 900) return;
   StaticJsonDocument<512> data, filter;
   filter["current"] = true;
-  String url = "https://api.open-meteo.com/v1/forecast?latitude=" + prefs.getString("lat")
-    + "&longitude=" + prefs.getString("lon") + "&current=temperature_2m,precipitation_probability,weather_code";
+  String url = "https://api.open-meteo.com/v1/forecast?latitude=" + dashboardSetting("lat")
+    + "&longitude=" + dashboardSetting("lon") + "&current=temperature_2m,precipitation_probability,weather_code";
   if (!fetch(url, data, filter)) return;
   auto current = data["current"];
   if (current["temperature_2m"].isNull() || current["precipitation_probability"].isNull()) return;
@@ -302,7 +337,7 @@ Weather longitude<input name=lon type=number step=any required min=-180 max=180 
 <button>Save and restart</button></form>Weather by Open-Meteo. Coordinates default to Dresden.)HTML";
     for (auto k : {"a","b","pa","pb","lat","lon","ssid"}) {
       String fallback = !strcmp(k,"lat") ? "51.05" : !strcmp(k,"lon") ? "13.74" : "";
-      html.replace("@"+String(k)+"@",formValue(prefs.getString(k,fallback)));
+      html.replace("@"+String(k)+"@",formValue(dashboardSetting(k,fallback)));
     }
     server.send(200,"text/html",html);
   });
@@ -311,9 +346,19 @@ Weather longitude<input name=lon type=number step=any required min=-180 max=180 
     for (auto k : {"ssid","a","b","lat","lon"}) {
       if (!server.arg(k).length()) { server.send(400,"text/plain","Missing field"); return; }
     }
+    DynamicJsonDocument updated(3072);
+    updated["app"] = "dashboard";
+    const char* fields[] = {"lat", "lon", "a", "pa", "b", "pb"};
+    const char* names[] = {"latitude", "longitude", "stop_1_id", "stop_1_platform", "stop_2_id", "stop_2_platform"};
+    for (int i = 0; i < 6; ++i) updated[names[i]] = server.arg(fields[i]);
+    String record;
+    if (updated.overflowed() || !serializeJson(updated, record)) { server.send(400,"text/plain","Invalid settings"); return; }
+    DashboardSettingsStore store;
+    if (!stageDashboardSettings(store, record.c_str())) { server.send(500,"text/plain","Could not save settings"); return; }
+    loadDashboardSettings();
     if (server.arg("pass").length() || server.arg("ssid") != prefs.getString("ssid"))
       prefs.putString("pass",server.arg("pass"));
-    for (auto k : {"ssid","a","pa","b","pb","lat","lon"}) prefs.putString(k,server.arg(k));
+    prefs.putString("ssid",server.arg("ssid"));
     server.send(200,"text/plain","Saved. The board will restart.");
     delay(700);
     ESP.restart();
@@ -342,6 +387,37 @@ Weather longitude<input name=lon type=number step=any required min=-180 max=180 
   sleepUntilButton(false);
 }
 
+// Apply a manager deployment once, without changing Wi-Fi credentials.
+void applyManagerConfig() {
+  Preferences incoming;
+  if (!incoming.begin("fwconfig", false)) return;
+  String config = incoming.getString("config", "");
+  if (!config.length()) { incoming.end(); return; }
+  DynamicJsonDocument doc(3072);
+  if (deserializeJson(doc, config) || strcmp(doc["app"] | "", "dashboard") != 0) {
+    incoming.end();
+    return;
+  }
+  const char* names[] = {"latitude", "longitude", "stop_1_id", "stop_1_platform", "stop_2_id", "stop_2_platform"};
+  const char* values[6];
+  for (int i = 0; i < 6; ++i) values[i] = doc[names[i]].as<const char*>();
+  if (!validDashboardConfig(values)) {
+    Serial.println("Invalid Dashboard configuration; keeping previous settings.");
+    incoming.end();
+    return;
+  }
+  DashboardSettingsStore store;
+  if (stageDashboardSettings(store, config.c_str())) {
+    loadDashboardSettings();
+    forecastAt = 0;
+    incoming.remove("config");
+    Serial.println("Dashboard configuration applied.");
+  } else {
+    Serial.println("Could not save Dashboard configuration.");
+  }
+  incoming.end();
+}
+
 void setup() {
   const uint64_t wakePins = esp_sleep_get_ext1_wakeup_status();
   rtc_gpio_deinit(GPIO_NUM_21);
@@ -361,6 +437,8 @@ void setup() {
     prefs.putString("pb","4");
     prefs.putBool("stops2026",true);
   }
+  loadDashboardSettings();
+  applyManagerConfig();
   page = (uint8_t*)ps_malloc(W*H/2);
   strip = (uint8_t*)ps_malloc(W*stripHeight/2);
   if (!page || !strip) sleepUntilButton(false);
@@ -371,8 +449,8 @@ void setup() {
   switchRequested = (wakePins & (1ULL<<BUTTON_1)) || !digitalRead(BUTTON_1);
   refreshRequested = wakePins & 1ULL;
   attachInterrupt(BUTTON_1,switchPressed,FALLING);
-  ids[0]=prefs.getString("a"); ids[1]=prefs.getString("b");
-  platforms[0]=prefs.getString("pa"); platforms[1]=prefs.getString("pb");
+  ids[0]=dashboardSetting("a"); ids[1]=dashboardSetting("b");
+  platforms[0]=dashboardSetting("pa"); platforms[1]=dashboardSetting("pb");
   for (;;) {
     bool change = switchRequested;
     bool manual = change || refreshRequested;

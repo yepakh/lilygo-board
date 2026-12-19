@@ -1,0 +1,28 @@
+ARDUINO_CLI ?= arduino-cli
+FQBN ?= esp32:esp32:esp32s3:CDCOnBoot=cdc,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,PSRAM=opi
+
+# Optional paths for portable Arduino installations.
+ARDUINO_CONFIG_DIR ?=
+EPD_LIBRARY ?=
+CLI_FLAGS = $(if $(ARDUINO_CONFIG_DIR),--config-dir "$(ARDUINO_CONFIG_DIR)") $(if $(EPD_LIBRARY),--library "$(EPD_LIBRARY)")
+
+APPS := Dashboard DashboardPreview BusScheduler FirmwareUpdater
+
+.PHONY: all $(APPS) $(addprefix compile-,$(APPS)) help
+all: $(APPS)
+
+$(APPS): %: compile-%
+
+$(addprefix compile-,$(APPS)): compile-%:
+	"$(ARDUINO_CLI)" compile --fqbn "$(FQBN)" $(CLI_FLAGS) --build-path "build/cache/$*" --output-dir "build/firmware/$*" "apps/$*"
+
+help:
+	@echo Build all apps with make, or one with make Dashboard
+	@echo Apps: $(APPS)
+	@echo Application binaries are in build/firmware/APP/
+
+.PHONY: test-dashboard-config
+test-dashboard-config:
+	mkdir -p build/tests
+	$(CXX) -std=c++11 -Wall -Wextra -Werror apps/Dashboard/tests/manager_config_test.cpp -o build/tests/dashboard-config-test
+	./build/tests/dashboard-config-test
