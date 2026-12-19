@@ -14,7 +14,7 @@ base = args.manifest.resolve().parent
 def encoded(relative):
     return base64.b64encode((base / relative).read_bytes()).decode('ascii')
 
-payload = {'name': manifest['name'], 'image': encoded(manifest['binary']), 'template': (base / manifest['config_template']).read_text(encoding='utf-8-sig'), 'preview': encoded(manifest['preview']) if manifest.get('preview') else None}
+payload = {'name': manifest['name'], 'description': manifest.get('description', ''), 'default_values': manifest.get('default_values', {}), 'image': encoded(manifest['binary']), 'template': (base / manifest['config_template']).read_text(encoding='utf-8-sig'), 'preview': encoded(manifest['preview']) if manifest.get('preview') else None}
 request = Request(args.server.rstrip('/') + '/api/firmware', data=json.dumps(payload).encode('utf-8'), headers={'Content-Type':'application/json'}, method='POST')
 with urlopen(request, timeout=30) as response:
     print(response.read().decode('utf-8'))

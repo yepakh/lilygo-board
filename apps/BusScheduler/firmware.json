@@ -1,1 +1,8 @@
-{"name":"BusScheduler", "binary":"../../build/firmware/BusScheduler/BusScheduler.ino.bin", "config_template":"config-template.txt", "preview":"assets/preview.png"}
+{
+  "name": "BusScheduler",
+  "binary": "../../build/firmware/BusScheduler/BusScheduler.ino.bin",
+  "config_template": "config-template.txt",
+  "preview": "assets/preview.png",
+  "description": "A simple departure board for two stops.",
+  "default_values": {}
+}

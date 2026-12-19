@@ -4,6 +4,7 @@ import base64
 import binascii
 from contextlib import contextmanager, closing
 import json
+import mimetypes
 import re
 import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -30,6 +31,9 @@ def init_db(path):
         columns = {row[1] for row in db.execute('PRAGMA table_info(firmware)')}
         if 'preview' not in columns:
             db.execute('ALTER TABLE firmware ADD COLUMN preview BLOB')
+        for name, definition in [('description', "TEXT NOT NULL DEFAULT ''"), ('default_values', "TEXT NOT NULL DEFAULT '{}'"), ('last_values', 'TEXT')]:
+            if name not in columns:
+                db.execute('ALTER TABLE firmware ADD COLUMN ' + name + ' ' + definition)
         duplicates = db.execute('SELECT name FROM firmware GROUP BY name HAVING count(*) > 1').fetchall()
         if duplicates:
             raise RuntimeError('Duplicate firmware names exist; resolve them before starting: ' + ', '.join(row[0] for row in duplicates))
@@ -58,13 +62,24 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
-        if self.path in ('/', '/manage'):
-            page = 'index.html' if self.path == '/' else 'manage.html'
-            return self.reply(200, (Path(__file__).parent / page).read_bytes(), 'text/html; charset=utf-8')
+        if self.path in ('/', '/manage') or re.fullmatch(r'/assets/[A-Za-z0-9._-]+', self.path):
+            dist = Path(__file__).parent / 'frontend-dist'
+            page = dist / ('index.html' if self.path in ('/', '/manage') else self.path.lstrip('/'))
+            if not page.is_file():
+                return self.reply(503, 'Frontend not built. Run npm install and npm run build in frontend.', 'text/plain; charset=utf-8')
+            content_type = mimetypes.guess_type(page.name)[0] or 'application/octet-stream'
+            return self.reply(200, page.read_bytes(), content_type)
+
         with self.db() as db:
             if self.path == '/api/firmware':
-                rows = db.execute('SELECT id, name, template, (preview IS NOT NULL) AS has_preview FROM firmware ORDER BY id DESC').fetchall()
-                return self.reply(200, [dict(row) for row in rows])
+                rows = db.execute('SELECT id, name, template, description, default_values, last_values, (preview IS NOT NULL) AS has_preview FROM firmware ORDER BY id DESC').fetchall()
+                result = []
+                for row in rows:
+                    item = dict(row)
+                    item['default_values'] = json.loads(item['default_values'])
+                    item['last_values'] = json.loads(item['last_values']) if item['last_values'] is not None else None
+                    result.append(item)
+                return self.reply(200, result)
             match = re.fullmatch(r'/api/firmware/([0-9]+)/preview.png', self.path)
             if match:
                 row = db.execute('SELECT preview FROM firmware WHERE id=?', (int(match.group(1)),)).fetchone()
@@ -124,7 +139,20 @@ class Handler(BaseHTTPRequestHandler):
                         preview = base64.b64decode(preview, validate=True)
                         if len(preview) > MAX_PREVIEW or not preview.startswith(b'\x89PNG\r\n\x1a\n'):
                             raise ValueError('Preview must be a PNG of at most 1 MiB')
-                    db.execute('INSERT INTO firmware (name,image,template,preview) VALUES (?,?,?,?) ON CONFLICT(name) DO UPDATE SET image=excluded.image, template=excluded.template, preview=COALESCE(excluded.preview, firmware.preview)', (name.strip(), image, template, preview))
+                    existing = db.execute('SELECT description,default_values,last_values FROM firmware WHERE name=?', (name.strip(),)).fetchone()
+                    description = data.get('description', existing['description'] if existing else '')
+                    defaults = data.get('default_values', json.loads(existing['default_values']) if existing else {})
+                    if not isinstance(description, str) or len(description) > 500:
+                        raise ValueError('Description must be at most 500 characters')
+                    names = set(VARIABLE.findall(template))
+                    if not isinstance(defaults, dict) or not set(defaults).issubset(names) or any(not isinstance(value, str) for value in defaults.values()):
+                        raise ValueError('Defaults must contain only template variables with string values')
+                    if len(json.dumps(defaults, ensure_ascii=False).encode('utf-8')) > MAX_CONFIG:
+                        raise ValueError('Default values are too large')
+                    last = json.loads(existing['last_values']) if existing and existing['last_values'] else None
+                    if last is not None:
+                        last = {key: value for key, value in last.items() if key in names}
+                    db.execute('INSERT INTO firmware (name,image,template,preview,description,default_values,last_values) VALUES (?,?,?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET image=excluded.image, template=excluded.template, preview=COALESCE(excluded.preview, firmware.preview), description=excluded.description, default_values=excluded.default_values, last_values=excluded.last_values', (name.strip(), image, template, preview, description, json.dumps(defaults, ensure_ascii=False), json.dumps(last, ensure_ascii=False) if last is not None else None))
                     firmware_id = db.execute('SELECT id FROM firmware WHERE name=?', (name.strip(),)).fetchone()['id']
                     db.commit()
                     return self.reply(201, {'id': firmware_id})
@@ -144,6 +172,7 @@ class Handler(BaseHTTPRequestHandler):
                     if len(config.encode('utf-8')) > MAX_CONFIG:
                         raise ValueError('Rendered configuration exceeds 2048 UTF-8 bytes')
                     cursor = db.execute('INSERT INTO deployments (image,config) VALUES (?,?)', (row['image'], config))
+                    db.execute('UPDATE firmware SET last_values=? WHERE id=?', (json.dumps(values, ensure_ascii=False), firmware_id))
                     db.execute('DELETE FROM active')
                     db.execute('INSERT INTO active (id) VALUES (?)', (cursor.lastrowid,))
                     db.commit()

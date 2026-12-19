@@ -44,3 +44,11 @@ Firmware names are case-sensitive and unique. Saving an existing name replaces i
 ## Upload a manifest
 
 Run `python service/upload_manifest.py apps/Dashboard/firmware.json --server http://localhost:8081` after building the application. Each JSON manifest contains `name`, `binary`, `config_template` and `preview` paths relative to the manifest. Preview images are PNG files up to 1 MiB. The BusScheduler preview is illustrative because the simulator currently supports only Dashboard. Dashboard reads latitude, longitude, and both stop IDs and platforms from the manager configuration once at startup. Wi-Fi credentials remain in the board setup. BusScheduler does not yet read manager configuration and requires build-time Wi-Fi and stop settings in its private `secrets.h`.
+
+## Frontend
+
+Run `npm install` and `npm run build` in `frontend/` before starting the Python service. The build is served by the service at `/` and `/manage`. For development, run `npm run dev` in `frontend/` with the service running on localhost port 8081. The development server proxies API requests to it.
+
+## Descriptions and settings
+
+Manifests can include a `description` string and `default_values`, an object mapping template variable names to strings. Defaults may omit variables, which start empty. The management page can also edit both fields. The selection page loads the last successfully applied values for each firmware, falling back to defaults for missing values. Reset to defaults changes the form; apply the firmware to save those values as the last used configuration. Editing a firmware entry preserves its last-used values for variables still present in the template. Saved configuration can contain sensitive data and is stored unencrypted in the database.
