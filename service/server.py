@@ -16,7 +16,7 @@ VARIABLE = re.compile(r'\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}')
 
 
 def init_db(path):
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db:
         db.executescript('''
             CREATE TABLE IF NOT EXISTS firmware (
                 id INTEGER PRIMARY KEY, name TEXT NOT NULL, image BLOB NOT NULL, template TEXT NOT NULL
@@ -26,6 +26,11 @@ def init_db(path):
             );
             CREATE TABLE IF NOT EXISTS active (id INTEGER NOT NULL);
         ''')
+        duplicates = db.execute('SELECT name FROM firmware GROUP BY name HAVING count(*) > 1').fetchall()
+        if duplicates:
+            raise RuntimeError('Duplicate firmware names exist; resolve them before starting: ' + ', '.join(row[0] for row in duplicates))
+        db.execute('CREATE UNIQUE INDEX IF NOT EXISTS firmware_unique_name ON firmware(name)')
+        db.commit()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -67,6 +72,15 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(200, row['image'], 'application/octet-stream')
         self.reply(404, {'error': 'Not found'})
 
+    def do_DELETE(self):
+        match = re.fullmatch(r'/api/firmware/([0-9]+)', self.path)
+        if not match:
+            return self.reply(404, {'error': 'Not found'})
+        with self.db() as db:
+            cursor = db.execute('DELETE FROM firmware WHERE id=?', (int(match.group(1)),))
+            db.commit()
+            return self.reply(200 if cursor.rowcount else 404, {'deleted': bool(cursor.rowcount)})
+
     def do_POST(self):
         try:
             length = int(self.headers.get('Content-Length', '0'))
@@ -87,9 +101,10 @@ class Handler(BaseHTTPRequestHandler):
                     image = base64.b64decode(image, validate=True)
                     if not image or len(image) > MAX_IMAGE:
                         raise ValueError('Firmware must be between 1 byte and 3 MiB')
-                    cursor = db.execute('INSERT INTO firmware (name,image,template) VALUES (?,?,?)', (name.strip(), image, template))
+                    db.execute('INSERT INTO firmware (name,image,template) VALUES (?,?,?) ON CONFLICT(name) DO UPDATE SET image=excluded.image, template=excluded.template', (name.strip(), image, template))
+                    firmware_id = db.execute('SELECT id FROM firmware WHERE name=?', (name.strip(),)).fetchone()['id']
                     db.commit()
-                    return self.reply(201, {'id': cursor.lastrowid})
+                    return self.reply(201, {'id': firmware_id})
                 if self.path == '/api/deployment':
                     firmware_id, values = data.get('firmware_id'), data.get('values')
                     if type(firmware_id) is not int or not isinstance(values, dict):

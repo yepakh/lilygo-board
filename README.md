@@ -42,3 +42,17 @@ X:arduino-cliarduino-cli.exe upload --port COM3 --fqbn esp32:esp32:esp32s3:CDCOn
 
 Check the actual port before uploading. Compilation and uploading may need access outside the sandbox. Never expose saved Wi-Fi credentials in logs or project files.
 
+
+## Building application binaries
+
+From the repository root, run `make Dashboard`, `make DashboardPreview`, `make BusScheduler`, or `make FirmwareUpdater`. Run `make` to build all four. Each app's binaries are exported to `build/firmware/<App>/` and intermediate files go to `build/cache/<App>/`. Use the `<App>.ino.bin` application image for the firmware manager.
+
+Install GNU Make, Arduino CLI, ESP32 Arduino core 2.0.17, ArduinoJson 6.21.5 and the LilyGo-EPD47 library. The dashboard also requires the QR code library providing `qrcode.h`. Copy `apps/FirmwareUpdater/config.example.h` to `config.h` in that folder and set its values before building the updater. BusScheduler requires its private `secrets.h` from `secrets.example.h`.
+
+Override tool paths as needed, for example in PowerShell
+
+```powershell
+make Dashboard ARDUINO_CLI=arduino-cli ARDUINO_CONFIG_DIR=C:/tools/arduino-config EPD_LIBRARY=C:/tools/LilyGo-EPD47
+```
+
+`FQBN` can also be overridden. Windows may require a short drive mapping for the Arduino tools to avoid path length limits.

@@ -30,3 +30,5 @@ prefs.end();
 The updater is replaced by the downloaded application. Further updates require OTA support in that application; changing partition layouts requires another USB installation. The configuration is stored before the update and can remain on the device if the download fails.
 
 **Security:** the UI, firmware, and configuration use unauthenticated HTTP and are stored unencrypted. Anyone with LAN access can read configuration or change the firmware. Use only on a trusted, isolated network, never expose the service to the internet, and do not use sensitive credentials until authenticated transport and protected storage are implemented.
+
+Firmware names are case-sensitive and unique. Saving an existing name replaces its image and template. Use Delete firmware to remove the selected entry. Existing deployments remain available. The database persists across restarts when the same `--data` path is used. Use a persistent volume when running in Docker. Existing databases with duplicate names must be resolved before the service starts.

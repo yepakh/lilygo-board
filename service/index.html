@@ -15,11 +15,11 @@
 <label for="image">Application binary (.bin)</label><input id="image" type="file" accept=".bin,application/octet-stream" required>
 <label for="template">Configuration template</label><textarea id="template" placeholder="wifi_name={{ssid}}&#10;refresh_seconds={{interval}}"></textarea>
 <small>Plain text. Use {{variable_name}} for values entered when applying. Maximum rendered size: 2048 UTF-8 bytes.</small><br>
-<button type="submit">Save firmware</button></form></section>
+<button type="submit">Save or replace firmware</button></form></section>
 <section><h2>Apply firmware</h2><form id="apply">
 <label for="release">Firmware</label><select id="release" required></select>
 <div id="fields"></div><p class="hint">Configuration template</p><pre id="preview"></pre>
-<button type="submit" id="apply-button">Apply firmware</button></form></section>
+<button type="submit" id="apply-button">Apply firmware</button> <button type="button" id="delete-button">Delete firmware</button></form></section>
 <script>
 const $ = id => document.getElementById(id);
 let releases = [];
@@ -33,7 +33,7 @@ function show(text) { $('message').textContent = text; }
 function selected() { return releases.find(item => String(item.id) === $('release').value); }
 function render() {
   const item = selected(); $('fields').replaceChildren(); $('preview').textContent = item ? item.template : '';
-  $('apply-button').disabled = !item;
+  $('apply-button').disabled = !item; $('delete-button').disabled = !item;
   if (!item) return;
   const names = [...new Set([...item.template.matchAll(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g)].map(match => match[1]))];
   for (const name of names) {
@@ -53,9 +53,14 @@ $('upload').addEventListener('submit', async event => {
   try {
     const file = $('image').files[0]; if (file.size > 3 * 1024 * 1024) throw new Error('Firmware must be at most 3 MiB');
     const encoded = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result.split(',')[1]); reader.onerror = () => reject(new Error('Could not read the file')); reader.readAsDataURL(file); });
+    if (releases.some(item => item.name === $('name').value.trim()) && !confirm('Replace the firmware with this name?')) return;
     await request('/api/firmware', {name:$('name').value, template:$('template').value, image:encoded});
     $('upload').reset(); await refresh(); show('Firmware saved. Select it below and apply it.');
   } catch (error) { show(error.message); }
+});
+$('delete-button').addEventListener('click', async () => {
+  const item = selected(); if (!item || !confirm('Delete ' + item.name + '?')) return;
+  try { const response = await fetch('/api/firmware/' + item.id, {method:'DELETE'}); if (!response.ok) throw new Error('Delete failed'); await refresh(); show('Firmware deleted.'); } catch (error) { show(error.message); }
 });
 $('apply').addEventListener('submit', async event => {
   event.preventDefault();
