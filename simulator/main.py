@@ -12,6 +12,48 @@ HERE = Path(__file__).resolve().parent
 DATA = HERE / "sample.json"
 DEFAULT = {"stops": [{"name": "Dresden Hauptbahnhof", "departures": [{"line": "66", "destination": "Mockritz", "minutes": 3, "delay": 0}, {"line": "11", "destination": "Buehlau", "minutes": 8, "delay": 2}]}, {"name": "Dresden Postplatz", "departures": [{"line": "4", "destination": "Weinboehla", "minutes": 5, "delay": 0}, {"line": "62", "destination": "Johannstadt", "minutes": 12, "delay": 1}]}], "temperature": 12, "rain": 35, "weather_code": 2, "battery": 75}
 
+
+def validate_sample_data(data):
+    """Validate the entire model before accepting it for either stop."""
+    if not isinstance(data, dict):
+        raise ValueError("Sample data must be an object")
+
+    def integer(value, label, low, high):
+        if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+            raise ValueError(f"{label} must be an integer from {low} to {high}")
+
+    def text(value, label):
+        if not isinstance(value, str) or "\0" in value:
+            raise ValueError(f"{label} must be text without null characters")
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ValueError(f"{label} must be valid UTF-8 text") from exc
+
+    stops = data.get("stops")
+    if not isinstance(stops, list) or len(stops) != 2:
+        raise ValueError("Exactly two stops are required")
+    for i, stop in enumerate(stops, 1):
+        if not isinstance(stop, dict):
+            raise ValueError(f"Stop {i} must be an object")
+        text(stop.get("name"), f"Stop {i} name")
+        rows = stop.get("departures")
+        if not isinstance(rows, list):
+            raise ValueError(f"Stop {i} departures must be a list")
+        for j, row in enumerate(rows, 1):
+            label = f"Stop {i}, departure {j}"
+            if not isinstance(row, dict):
+                raise ValueError(f"{label} must be an object")
+            text(row.get("line"), f"{label} line")
+            text(row.get("destination"), f"{label} destination")
+            integer(row.get("minutes"), f"{label} minutes", 0, 525600)
+            integer(row.get("delay", 0), f"{label} delay", -525600, 525600)
+    integer(data.get("temperature"), "Temperature", -100, 100)
+    integer(data.get("rain"), "Rain", 0, 100)
+    integer(data.get("weather_code"), "Weather code", 0, 999)
+    integer(data.get("battery"), "Battery", -1, 100)
+    return data
+
 class BoardSimulator:
     def __init__(self, root):
         self.root = root
@@ -76,8 +118,9 @@ class BoardSimulator:
         def save():
             try:
                 value=json.loads(text.get("1.0", "end"))
-                assert len(value["stops"]) == 2, "Exactly two stops required"
-                self.data=value; self.refresh(); DATA.write_text(json.dumps(value, indent=2, ensure_ascii=False), encoding="utf-8"); dialog.destroy()
+                validate_sample_data(value)
+                DATA.write_text(json.dumps(value, indent=2, ensure_ascii=False), encoding="utf-8")
+                self.data=value; self.refresh(); dialog.destroy()
             except Exception as exc: messagebox.showerror("Invalid data", str(exc), parent=dialog)
         ttk.Button(dialog, text="Save and refresh", command=save).pack(pady=6)
 
