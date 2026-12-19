@@ -37,7 +37,7 @@ Firmware names are case-sensitive and unique. Saving an existing name replaces i
 
 - `GET /api/firmware` lists firmware IDs, names and templates.
 - `POST /api/firmware` accepts JSON with `name`, `template` and a base64-encoded `image`. An existing name replaces its image and template. Set `image` to `null` to retain the existing binary while updating its template.
-- `DELETE /api/firmware/<id>` deletes a library entry. Existing deployments are retained.
+- `DELETE /api/firmware/<id>` accepts a JSON body containing the selected `revision` from `GET /api/firmware`. A missing or stale revision returns HTTP 409 and requires refreshing the list. Existing deployments are retained.
 - `POST /api/deployment` accepts JSON with `firmware_id`, the `revision` returned by `GET /api/firmware`, and a `values` object mapping template variable names to strings. A missing or stale revision returns HTTP 409 without changing the active deployment. Refresh the firmware list before retrying.
 - `GET /api/deployment` returns the active deployment ID and configuration. `GET /api/deployments/<id>/firmware.bin` returns its image.
 

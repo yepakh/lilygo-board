@@ -49,4 +49,10 @@ test('add firmware, configure, apply, reload and retrieve the original image', a
   expect(JSON.parse(deployment.config)).toEqual({stop:'A\"1\\x'});
   const response = await request.get(base + `/api/deployments/${deployment.id}/firmware.bin`);
   expect(await response.body()).toEqual(binary);
+  await page.goto(base + '/manage');
+  await expect(page.getByRole('option', {name:'Integration dashboard'})).toBeAttached();
+  page.once('dialog', dialog => dialog.accept());
+  await page.getByRole('button', {name:'Delete', exact:true}).click();
+  await expect(page.getByRole('status')).toHaveText('Firmware deleted.');
+  expect(await (await request.get(base + `/api/deployments/${deployment.id}/firmware.bin`)).body()).toEqual(binary);
 });

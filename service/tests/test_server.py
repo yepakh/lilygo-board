@@ -75,7 +75,8 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(items['Dashboard']['last_values'], {'stop': '4'})
         self.assertEqual(items['Other']['last_values'], {'stop': '5'})
         self.assertEqual(self.request('/api/deployments/%d/firmware.bin' % deployment), (200, b'firmware-v1'))
-        self.assertEqual(self.request('/api/firmware/%d' % one, method='DELETE')[0], 200)
+        revision = next(x for x in self.list_firmware() if x['id'] == one)['revision']
+        self.assertEqual(self.request('/api/firmware/%d' % one, {'revision': revision}, method='DELETE')[0], 200)
         self.assertEqual(self.request('/api/deployments/%d/firmware.bin' % deployment), (200, b'firmware-v1'))
 
     def test_invalid_deployment_does_not_replace_active_or_last(self):
@@ -129,11 +130,35 @@ class ServiceTests(unittest.TestCase):
         stale = next(x for x in self.list_firmware() if x['id'] == first)['revision']
         self.assertEqual(self.request('/api/deployment', {'firmware_id': first, 'revision': stale, 'values': {'stop': '1'}})[0], 201)
         active = json.loads(self.request('/api/deployment')[1])
-        self.request('/api/firmware/%d' % first, method='DELETE')
+        self.request('/api/firmware/%d' % first, {'revision': stale}, method='DELETE')
         second = self.save(name='B', image=base64.b64encode(b'other').decode())
         self.assertEqual(self.request('/api/deployment', {'firmware_id': first, 'revision': stale, 'values': {'stop': '1'}})[0], 409)
         self.assertEqual(json.loads(self.request('/api/deployment')[1]), active)
         self.assertNotEqual(next(x for x in self.list_firmware() if x['id'] == second)['revision'], stale)
+
+    def test_stale_delete_cannot_remove_reused_id(self):
+        first = self.save(name='A')
+        revision_a = next(x for x in self.list_firmware() if x['id'] == first)['revision']
+        self.assertEqual(self.request('/api/firmware/%d' % first, {'revision': revision_a}, method='DELETE')[0], 200)
+        second = self.save(name='B', image=base64.b64encode(b'other').decode())
+        self.assertEqual(first, second)
+        self.assertEqual(self.request('/api/firmware/%d' % first, {'revision': revision_a}, method='DELETE')[0], 409)
+        self.assertEqual(self.request('/api/firmware/%d' % first, method='DELETE')[0], 409)
+        self.assertEqual([x['name'] for x in self.list_firmware()], ['B'])
+        revision_b = self.list_firmware()[0]['revision']
+        status, result = self.request('/api/deployment', {'firmware_id': second, 'revision': revision_b, 'values': {'stop': '1'}})
+        self.assertEqual(status, 201)
+        deployment = json.loads(result)['id']
+        self.assertEqual(self.request('/api/deployments/%d/firmware.bin' % deployment), (200, b'other'))
+        self.assertEqual(self.request('/api/firmware/%d' % second, {'revision': revision_b}, method='DELETE')[0], 200)
+        self.assertEqual(self.request('/api/deployments/%d/firmware.bin' % deployment), (200, b'other'))
+
+    def test_delete_rejects_replaced_firmware_revision(self):
+        ident = self.save()
+        original = self.list_firmware()[0]['revision']
+        self.save(image=base64.b64encode(b'new-image').decode())
+        self.assertEqual(self.request('/api/firmware/%d' % ident, {'revision': original}, method='DELETE')[0], 409)
+        self.assertEqual(len(self.list_firmware()), 1)
 
     def test_revision_rejects_stale_replacement_and_missing_revision(self):
         ident = self.save()

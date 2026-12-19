@@ -171,6 +171,32 @@ describe("firmware selection", () => {
 });
 
 describe("firmware management", () => {
+  it("sends the selected revision and displays stale-delete errors", async () => {
+    window.history.pushState({}, "", "/manage");
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    fetch.mockImplementation(async (url, options) => {
+      if (url === "/api/firmware")
+        return { ok: true, json: async () => structuredClone(entries) };
+      if (options.method === "DELETE")
+        return {
+          ok: false,
+          json: async () => ({
+            error: "Firmware changed or was removed; refresh and try again",
+          }),
+        };
+      throw new Error("Unexpected request");
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("option", { name: "Dashboard" });
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    await screen.findByText(/Firmware changed or was removed/);
+    const call = fetch.mock.calls.find(([url]) => url === "/api/firmware/1");
+    expect(call[1].method).toBe("DELETE");
+    expect(JSON.parse(call[1].body)).toEqual({ revision: "revision-1" });
+    expect(screen.getByRole("option", { name: "Dashboard" })).toBeTruthy();
+    vi.restoreAllMocks();
+  });
   it("loads existing details for editing without requiring another binary", async () => {
     window.history.pushState({}, "", "/manage");
     const user = userEvent.setup();

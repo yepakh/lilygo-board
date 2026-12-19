@@ -125,10 +125,24 @@ class Handler(BaseHTTPRequestHandler):
         match = re.fullmatch(r'/api/firmware/([0-9]+)', self.path)
         if not match:
             return self.reply(404, {'error': 'Not found'})
-        with self.db() as db:
-            cursor = db.execute('DELETE FROM firmware WHERE id=?', (int(match.group(1)),))
-            db.commit()
-            return self.reply(200 if cursor.rowcount else 404, {'deleted': bool(cursor.rowcount)})
+        try:
+            length = int(self.headers.get('Content-Length', '0'))
+            if length <= 0:
+                return self.reply(409, {'error': 'Firmware changed or was removed; refresh and try again'})
+            if length > 1024:
+                return self.reply(413, {'error': 'Request too large'})
+            body = json.loads(self.rfile.read(length).decode('utf-8'))
+            revision = body.get('revision') if isinstance(body, dict) else None
+            if not isinstance(revision, str) or not revision or len(revision) > 128:
+                return self.reply(409, {'error': 'Firmware changed or was removed; refresh and try again'})
+            with self.db() as db:
+                cursor = db.execute('DELETE FROM firmware WHERE id=? AND revision=?', (int(match.group(1)), revision))
+                db.commit()
+                if not cursor.rowcount:
+                    return self.reply(409, {'error': 'Firmware changed or was removed; refresh and try again'})
+                return self.reply(200, {'deleted': True})
+        except (ValueError, UnicodeError):
+            return self.reply(400, {'error': 'Invalid delete request'})
 
     def do_POST(self):
         try:

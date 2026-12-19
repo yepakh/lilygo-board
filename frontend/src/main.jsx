@@ -440,7 +440,11 @@ export function App() {
     if (!item || !window.confirm("Delete " + item.name + "?")) return;
     setBusy(true);
     try {
-      await api("/api/firmware/" + item.id, undefined, "DELETE");
+      await api(
+        "/api/firmware/" + item.id,
+        { revision: item.revision },
+        "DELETE",
+      );
       await refresh();
       reset();
       setMessage("Firmware deleted.");
