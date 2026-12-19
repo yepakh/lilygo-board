@@ -54,8 +54,9 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
-        if self.path == '/':
-            return self.reply(200, (Path(__file__).parent / 'index.html').read_bytes(), 'text/html; charset=utf-8')
+        if self.path in ('/', '/manage'):
+            page = 'index.html' if self.path == '/' else 'manage.html'
+            return self.reply(200, (Path(__file__).parent / page).read_bytes(), 'text/html; charset=utf-8')
         with self.db() as db:
             if self.path == '/api/firmware':
                 rows = db.execute('SELECT id, name, template FROM firmware ORDER BY id DESC').fetchall()
@@ -96,6 +97,11 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('Enter a name of up to 120 characters')
                     if not isinstance(template, str) or len(template.encode('utf-8')) > MAX_CONFIG:
                         raise ValueError('Template must be at most 2048 UTF-8 bytes')
+                    if image is None:
+                        existing = db.execute('SELECT image FROM firmware WHERE name=?', (name.strip(),)).fetchone()
+                        if existing is None:
+                            raise ValueError('A firmware image is required for a new name')
+                        image = base64.b64encode(existing['image']).decode('ascii')
                     if not isinstance(image, str) or len(image) > ((MAX_IMAGE + 2) // 3) * 4:
                         raise ValueError('Firmware must be at most 3 MiB')
                     image = base64.b64decode(image, validate=True)

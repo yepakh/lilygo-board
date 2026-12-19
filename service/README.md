@@ -6,7 +6,7 @@ A local web interface stores firmware binaries and their plain-text configuratio
 python service/server.py --data firmware-data.sqlite3 --host 0.0.0.0 --port 8080
 ```
 
-Open `http://<server-lan-ip>:8080` in a browser. Save an ESP32-S3 application `.bin` and an optional text template. A placeholder such as `{{stop_id}}` creates a field when the firmware is selected. Fill in the fields and choose **Apply firmware**. The resulting text and image are saved together as a deployment, ready for the board. Templates and rendered configuration are limited to 2048 UTF-8 bytes; firmware is limited to 3 MiB. An empty template is supported.
+Open `http://<server-lan-ip>:8080` to select and apply firmware. Open `/manage` to add, edit or delete firmware. Save an ESP32-S3 application `.bin` and an optional text template. A placeholder such as `{{stop_id}}` creates a field when the firmware is selected. Fill in the fields and choose **Apply firmware**. The resulting text and image are saved together as a deployment, ready for the board. Templates and rendered configuration are limited to 2048 UTF-8 bytes; firmware is limited to 3 MiB. An empty template is supported.
 
 The SQLite database contains firmware and configuration values, potentially including secrets. Keep it private, back it up securely, and set appropriate filesystem permissions. The database is plaintext. This service is for one shared active deployment; it does not target individual boards. Every board using it receives the same deployment. Applying a deployment makes it available; the initial updater polls every 30 seconds until it can install one. Historical deployments are retained so an in-progress download always receives the matching image.
 
@@ -32,3 +32,11 @@ The updater is replaced by the downloaded application. Further updates require O
 **Security:** the UI, firmware, and configuration use unauthenticated HTTP and are stored unencrypted. Anyone with LAN access can read configuration or change the firmware. Use only on a trusted, isolated network, never expose the service to the internet, and do not use sensitive credentials until authenticated transport and protected storage are implemented.
 
 Firmware names are case-sensitive and unique. Saving an existing name replaces its image and template. Use Delete firmware to remove the selected entry. Existing deployments remain available. The database persists across restarts when the same `--data` path is used. Use a persistent volume when running in Docker. Existing databases with duplicate names must be resolved before the service starts.
+
+## HTTP API
+
+- `GET /api/firmware` lists firmware IDs, names and templates.
+- `POST /api/firmware` accepts JSON with `name`, `template` and a base64-encoded `image`. An existing name replaces its image and template. Set `image` to `null` to retain the existing binary while updating its template.
+- `DELETE /api/firmware/<id>` deletes a library entry. Existing deployments are retained.
+- `POST /api/deployment` accepts JSON with `firmware_id` and a `values` object mapping template variable names to strings.
+- `GET /api/deployment` returns the active deployment ID and configuration. `GET /api/deployments/<id>/firmware.bin` returns its image.
