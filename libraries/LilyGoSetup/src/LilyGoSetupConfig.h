@@ -81,3 +81,16 @@ enum class SetupWakeSource { Button, Timer };
 inline SetupWakeSource setupWakeSource(bool buttonReleased) {
   return buttonReleased ? SetupWakeSource::Button : SetupWakeSource::Timer;
 }
+
+// Older Dashboard images read the original two Preferences keys after OTA.
+// Restore both values on failure and never flash until they match.
+template <typename Store>
+bool syncLegacyWifi(Store& store, const ConnectionSettings& connection) {
+  ConnectionSettings previous{};
+  if (!store.readLegacy(previous)) return false;
+  if (!strcmp(previous.ssid, connection.ssid) && !strcmp(previous.password, connection.password)) return true;
+  if (store.writeLegacy("pass", connection.password) && store.writeLegacy("ssid", connection.ssid)) return true;
+  store.writeLegacy("pass", previous.password);
+  store.writeLegacy("ssid", previous.ssid);
+  return false;
+}

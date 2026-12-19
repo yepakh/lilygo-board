@@ -103,6 +103,12 @@ void setup() {
   preferences.end();
   if (!saved) retry("Cannot save configuration; retrying.");
 
+  // Older target images read dashboard/ssid and dashboard/pass directly.
+  if (!prefs.begin("dashboard", false)) retry("Cannot open legacy Wi-Fi storage.");
+  LegacyWifiStore legacy{prefs};
+  bool compatible = syncLegacyWifi(legacy, connection);
+  prefs.end();
+  if (!compatible) retry("Cannot prepare Wi-Fi settings for the target firmware.");
   Serial.println("Downloading firmware...");
   httpUpdate.rebootOnUpdate(false);
   String url = manager + "/api/deployments/" + String(id) + "/firmware.bin";

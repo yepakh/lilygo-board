@@ -78,6 +78,17 @@ inline bool saveSetup(Preferences& prefs, const ConnectionSettings& connection, 
   return stageSetup(store, connection, dashboard);
 }
 
+struct LegacyWifiStore {
+  Preferences& prefs;
+  bool readLegacy(ConnectionSettings& value) {
+    return copyConnectionField(value.ssid, sizeof value.ssid, prefs.getString("ssid").c_str())
+      && copyConnectionField(value.password, sizeof value.password, prefs.getString("pass").c_str());
+  }
+  bool writeLegacy(const char* key, const char* value) {
+    prefs.putString(key, value);
+    return prefs.isKey(key) && prefs.getString(key) == value;
+  }
+};
 static int setupQrCenter;
 inline void drawSetupCode(esp_qrcode_handle_t code) {
   int size = esp_qrcode_get_size(code);

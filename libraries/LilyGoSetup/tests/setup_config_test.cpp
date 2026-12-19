@@ -31,6 +31,22 @@ struct FakeSlots {
   }
 };
 
+struct FakeLegacy {
+  ConnectionSettings value{};
+  int writes = 0, failAt = 0;
+  bool failRead = false;
+  bool readLegacy(ConnectionSettings& out) {
+    if (failRead) return false;
+    out = value;
+    return true;
+  }
+  bool writeLegacy(const char* key, const char* text) {
+    ++writes;
+    if (!strcmp(key, "ssid")) strcpy(value.ssid, text);
+    else strcpy(value.password, text);
+    return writes != failAt;
+  }
+};
 int main() {
   assert(validServiceUrl("http://manager.example:8080/"));
   assert(validServiceUrl("http://manager.example"));
@@ -77,5 +93,30 @@ int main() {
   }
   assert(setupWakeSource(true) == SetupWakeSource::Button);
   assert(setupWakeSource(false) == SetupWakeSource::Timer);
+  ConnectionSettings target = legacy;
+  strcpy(target.ssid, "new");
+  strcpy(target.password, "new-password");
+  FakeLegacy fresh;
+  assert(syncLegacyWifi(fresh, target));
+  assert(!strcmp(fresh.value.ssid, target.ssid));
+  assert(!strcmp(fresh.value.password, target.password));
+  for (int failure = 1; failure <= 2; ++failure) {
+    FakeLegacy store;
+    store.value = legacy;
+    store.failAt = failure;
+    assert(!syncLegacyWifi(store, target));
+    assert(!strcmp(store.value.ssid, legacy.ssid));
+    assert(!strcmp(store.value.password, legacy.password));
+  }
+  FakeLegacy store;
+  store.value = legacy;
+  store.failRead = true;
+  assert(!syncLegacyWifi(store, target) && store.writes == 0);
+  store.failRead = false;
+  assert(syncLegacyWifi(store, target));
+  assert(!strcmp(store.value.ssid, target.ssid));
+  assert(!strcmp(store.value.password, target.password));
+  int writes = store.writes;
+  assert(syncLegacyWifi(store, target) && store.writes == writes);
   return 0;
 }
