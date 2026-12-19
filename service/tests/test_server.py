@@ -60,13 +60,36 @@ class ServiceTests(unittest.TestCase):
     def list_firmware(self):
         return json.loads(self.request('/api/firmware')[1])
 
+    def test_active_deployment_name_is_a_persistent_snapshot(self):
+        status, body = self.request('/api/deployment/status')
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), {'id': None, 'firmware_name': None, 'firmware_name_source': None})
+        ident = self.save()
+        status, result = self.request('/api/deployment', {'firmware_id': ident, 'values': {'stop': '1'}})
+        self.assertEqual(status, 201)
+        deployment_id = json.loads(result)['id']
+        expected = {'id': deployment_id, 'firmware_name': 'Dashboard', 'firmware_name_source': 'confirmed'}
+        self.assertEqual(json.loads(self.request('/api/deployment/status')[1]), expected)
+        self.save(image=base64.b64encode(b'replacement').decode())
+        revision = self.list_firmware()[0]['revision']
+        self.assertEqual(self.request('/api/firmware/%d' % ident, {'revision': revision}, method='DELETE')[0], 200)
+        self.stop_server()
+        self.start_server()
+        self.assertEqual(json.loads(self.request('/api/deployment/status')[1]), expected)
+        self.assertEqual(self.request('/api/deployments/%d/firmware.bin' % deployment_id),
+                         (200, b'firmware-v1'))
+
     def test_apply_persists_per_firmware_and_immutable_deployment(self):
         one = self.save()
         two = self.save(name='Other', default_values={'stop': '2'})
         status, result = self.request('/api/deployment', {'firmware_id': one, 'values': {'stop': '4'}})
         self.assertEqual(status, 201)
         deployment = json.loads(result)['id']
-        self.assertEqual(self.request('/api/deployment', {'firmware_id': two, 'values': {'stop': '5'}})[0], 201)
+        status, result = self.request('/api/deployment', {'firmware_id': two, 'values': {'stop': '5'}})
+        self.assertEqual(status, 201)
+        second_id = json.loads(result)['id']
+        self.assertEqual(json.loads(self.request('/api/deployment/status')[1]),
+                         {'id': second_id, 'firmware_name': 'Other', 'firmware_name_source': 'confirmed'})
         self.save(image=base64.b64encode(b'firmware-v2').decode(), default_values={'stop': '3'})
         self.stop_server()
         self.start_server()
@@ -210,6 +233,65 @@ class ServiceTests(unittest.TestCase):
 
 
 class MigrationTests(unittest.TestCase):
+    def test_legacy_active_name_requires_a_unique_image_match(self):
+        for names, expected in ((['Dashboard'], 'Dashboard'),
+                                (['Dashboard', 'Other'], None), ([], None)):
+            with self.subTest(names=names), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / 'old.sqlite3'
+                with closing(sqlite3.connect(path)) as db:
+                    db.executescript("""
+                        CREATE TABLE firmware (id INTEGER PRIMARY KEY, name TEXT NOT NULL,
+                            image BLOB NOT NULL, template TEXT NOT NULL);
+                        CREATE TABLE deployments (id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            image BLOB NOT NULL, config TEXT NOT NULL);
+                        CREATE TABLE active (id INTEGER NOT NULL);
+                    """)
+                    db.executemany('INSERT INTO firmware (name,image,template) VALUES (?,?,?)',
+                                   [(name, b'old', '') for name in names])
+                    db.execute('INSERT INTO deployments (image,config) VALUES (?,?)', (b'old', ''))
+                    db.execute('INSERT INTO active (id) VALUES (1)')
+                    db.commit()
+                server.init_db(path)
+                server.init_db(path)
+                with closing(sqlite3.connect(path)) as db:
+                    row = db.execute('SELECT firmware_name, firmware_name_source FROM deployments WHERE id=1').fetchone()
+                self.assertEqual(row, (expected, 'inferred' if expected else None))
+
+    def test_names_without_provenance_are_migrated_as_inferred(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'old.sqlite3'
+            with closing(sqlite3.connect(path)) as db:
+                db.execute('CREATE TABLE deployments (id INTEGER PRIMARY KEY AUTOINCREMENT, image BLOB NOT NULL, config TEXT NOT NULL, firmware_name TEXT)')
+                db.execute('INSERT INTO deployments (image,config,firmware_name) VALUES (?,?,?)',
+                           (b'old', '', 'Possible'))
+                db.commit()
+            server.init_db(path)
+            server.init_db(path)
+            with closing(sqlite3.connect(path)) as db:
+                row = db.execute('SELECT firmware_name, firmware_name_source FROM deployments').fetchone()
+            self.assertEqual(row, ('Possible', 'inferred'))
+
+    def test_legacy_deleted_original_cannot_confirm_remaining_alias(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'old.sqlite3'
+            with closing(sqlite3.connect(path)) as db:
+                db.executescript("""
+                    CREATE TABLE firmware (id INTEGER PRIMARY KEY, name TEXT NOT NULL,
+                        image BLOB NOT NULL, template TEXT NOT NULL);
+                    CREATE TABLE deployments (id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        image BLOB NOT NULL, config TEXT NOT NULL);
+                    CREATE TABLE active (id INTEGER NOT NULL);
+                """)
+                db.execute('INSERT INTO firmware VALUES (2, ?, ?, ?)', ('Alias', b'same', ''))
+                db.execute('INSERT INTO deployments (image,config) VALUES (?,?)', (b'same', ''))
+                db.execute('INSERT INTO active VALUES (1)')
+                db.commit()
+            server.init_db(path)
+            server.init_db(path)
+            with closing(sqlite3.connect(path)) as db:
+                self.assertEqual(db.execute('SELECT firmware_name, firmware_name_source FROM deployments').fetchone(),
+                                 ('Alias', 'inferred'))
+
     def test_duplicate_names_migrate_without_losing_firmware(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'old.sqlite3'

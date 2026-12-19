@@ -26,6 +26,14 @@ def init_db(path):
             );
             CREATE TABLE IF NOT EXISTS active (id INTEGER NOT NULL);
         ''')
+        db.execute('BEGIN IMMEDIATE')
+        deployment_columns = {row[1] for row in db.execute('PRAGMA table_info(deployments)')}
+        migrate_names = 'firmware_name' not in deployment_columns
+        if migrate_names:
+            db.execute('ALTER TABLE deployments ADD COLUMN firmware_name TEXT')
+        migrate_source = 'firmware_name_source' not in deployment_columns
+        if migrate_source:
+            db.execute('ALTER TABLE deployments ADD COLUMN firmware_name_source TEXT')
         columns = {row[1] for row in db.execute('PRAGMA table_info(firmware)')}
         if 'preview' not in columns:
             db.execute('ALTER TABLE firmware ADD COLUMN preview BLOB')
@@ -60,6 +68,16 @@ def init_db(path):
                 occupied.add(candidate)
         for (firmware_id,) in db.execute('SELECT id FROM firmware WHERE revision IS NULL OR revision = ?', ('',)).fetchall():
             db.execute('UPDATE firmware SET revision=? WHERE id=?', (uuid.uuid4().hex, firmware_id))
+        if migrate_names:
+            # An old deployment can only be named when its image matches one
+            # library entry. Keep ambiguous or deleted images unnamed.
+            db.execute('''UPDATE deployments
+                          SET firmware_name=(SELECT name FROM firmware WHERE image=deployments.image)
+                          WHERE id IN (SELECT id FROM active)
+                            AND (SELECT count(*) FROM firmware WHERE image=deployments.image)=1''')
+        if migrate_source:
+            # Existing names may have been inferred from an image match.
+            db.execute("UPDATE deployments SET firmware_name_source='inferred' WHERE firmware_name IS NOT NULL")
         db.execute('CREATE UNIQUE INDEX IF NOT EXISTS firmware_unique_name ON firmware(name)')
         db.commit()
 
@@ -109,6 +127,10 @@ class Handler(BaseHTTPRequestHandler):
                 if row and row['preview']:
                     return self.reply(200, row['preview'], 'image/png')
                 return self.reply(404, {'error': 'Preview not available'})
+            if self.path == '/api/deployment/status':
+                row = db.execute('SELECT d.id, d.firmware_name, d.firmware_name_source FROM deployments d JOIN active a ON a.id=d.id').fetchone()
+                return self.reply(200, dict(row) if row else {
+                    'id': None, 'firmware_name': None, 'firmware_name_source': None})
             if self.path == '/api/deployment':
                 row = db.execute('SELECT d.id, d.config FROM deployments d JOIN active a ON a.id=d.id').fetchone()
                 if row:

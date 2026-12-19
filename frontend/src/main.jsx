@@ -200,7 +200,51 @@ function FirmwareManagement({
   );
 }
 
-function FirmwareSelection({ items, selected, loading, choose, item }) {
+function updateActive(setActive, result) {
+  setActive((current) => {
+    if (current.state === "ready" && current.id != null) {
+      if (result.id == null || result.id < current.id) return current;
+      if (result.id === current.id && current.firmware_name_source === "confirmed") return current;
+    }
+    return { ...result, state: "ready" };
+  });
+}
+
+async function fetchActive(setActive, isCurrent) {
+  try {
+    const result = await api("/api/deployment/status");
+    if (isCurrent()) updateActive(setActive, result);
+  } catch {
+    if (isCurrent()) setActive((current) =>
+      current.state === "ready" ? current : { state: "error" },
+    );
+  }
+}
+
+function ActiveDeployment({ active, retry }) {
+  let detail = "Loading…";
+  if (active.state === "error") detail = "Could not load active deployment.";
+  if (active.state === "ready") {
+    if (active.id == null) detail = "No firmware applied.";
+    else if (!active.firmware_name) detail = "Unknown firmware";
+    else if (active.firmware_name_source !== "confirmed") detail = "Possible match: " + active.firmware_name;
+    else detail = active.firmware_name;
+  }
+  return (
+    <section className="active-deployment" aria-label="Active firmware" aria-live="polite">
+      <span className="active-label">Active firmware</span>
+      <strong>{detail}</strong>
+      {active.state === "error" && (
+        <button className="reset-link" type="button" onClick={retry}>Retry status</button>
+      )}
+      {active.state === "ready" && active.id != null && (
+        <small>Deployment #{active.id} · Selected for the board. Installation is not confirmed.</small>
+      )}
+    </section>
+  );
+}
+
+function FirmwareSelection({ items, selected, loading, choose, item, active, retry }) {
   return (
     <section className="card">
       <div className="section-head">
@@ -213,6 +257,7 @@ function FirmwareSelection({ items, selected, loading, choose, item }) {
           ▤
         </span>
       </div>
+      <ActiveDeployment active={active} retry={retry} />
       <label htmlFor="firmware">Firmware</label>
       <select
         id="firmware"
@@ -329,6 +374,8 @@ export function App() {
   const [items, setItems] = useState([]),
     [selected, setSelected] = useState(""),
     [values, setValues] = useState({});
+  const [active, setActive] = useState({ state: "loading" });
+  const mounted = useRef(false);
   const [message, setMessage] = useState(""),
     [busy, setBusy] = useState(false),
     [loading, setLoading] = useState(true);
@@ -350,6 +397,20 @@ export function App() {
       .catch((error) => setMessage(error.message))
       .finally(() => setLoading(false));
   }, []);
+  useEffect(() => {
+    if (manage) return;
+    let cancelled = false;
+    mounted.current = true;
+    fetchActive(setActive, () => !cancelled);
+    return () => {
+      cancelled = true;
+      mounted.current = false;
+    };
+  }, [manage]);
+  function retry() {
+    setActive((current) => current.state === "error" ? { state: "loading" } : current);
+    fetchActive(setActive, () => mounted.current);
+  }
   const initializedSelection = useRef(null);
   useEffect(() => {
     if (initializedSelection.current === selected) return;
@@ -377,11 +438,15 @@ export function App() {
       const applied = Object.fromEntries(
         names(item.template).map((name) => [name, values[name] || ""]),
       );
-      await api("/api/deployment", {
+      const deployment = await api("/api/deployment", {
         firmware_id: item.id,
         revision: item.revision,
         values: applied,
       });
+      updateActive(setActive, {
+        id: deployment.id, firmware_name: item.name, firmware_name_source: "confirmed",
+      });
+      fetchActive(setActive, () => mounted.current);
       setItems((current) =>
         current.map((entry) =>
           entry.id === item.id ? { ...entry, last_values: applied } : entry,
@@ -516,7 +581,7 @@ export function App() {
         ) : (
           <div className="selection">
             <FirmwareSelection
-              {...{ items, selected, loading, choose, item }}
+              {...{ items, selected, loading, choose, item, active, retry }}
             />
             <FirmwareConfiguration
               {...{ item, values, setValues, setMessage, apply, busy }}
