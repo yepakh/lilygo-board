@@ -9,6 +9,9 @@
 #include <driver/rtc_io.h>
 #include <LilyGoSetup.h>
 
+RTC_NOINIT_ATTR uint32_t setupRequest;
+constexpr uint32_t setupRequestMagic = 0x4C475352UL;
+bool setupButtonHeld();
 void showUpdaterStatus(const char* message, int status = 0);
 
 void retry(const char* message, int status = 0);
@@ -16,7 +19,16 @@ void retry(const char* message, int status = 0);
 void retry(const char* message, int status) {
   Serial.println(message);
   showUpdaterStatus(message, status);
-  delay(30000);
+  unsigned long start = millis();
+  while (millis() - start < 30000) {
+    if (setupButtonHeld()) {
+      // Preserve the request across restart even if the button is released.
+      setupRequest = setupRequestMagic;
+      ESP.restart();
+      return;
+    }
+    delay(10);
+  }
   ESP.restart();
 }
 
@@ -88,7 +100,9 @@ void setup() {
   String ssid = connection.ssid;
   String password = connection.password;
   String manager = connection.url;
-  bool requested = setupButtonHeld();
+  bool requested = esp_reset_reason() == ESP_RST_SW && setupRequest == setupRequestMagic;
+  setupRequest = 0;
+  if (!requested) requested = setupButtonHeld();
   if (requested || !validWifiFields(ssid.c_str(), password.c_str(), manager.c_str())) {
     if (!initUpdaterDisplay()) retry("Cannot allocate setup display.");
     lastUpdaterNotice = 0;
