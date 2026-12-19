@@ -1,4 +1,5 @@
 #include <WiFi.h>
+#include <Wire.h>
 #include <driver/rtc_io.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
@@ -12,6 +13,7 @@
 
 constexpr int maxDepartures = 6;
 RTC_DATA_ATTR int stop = 0;
+RTC_DATA_ATTR int lastChannel = 0;
 RTC_DATA_ATTR time_t forecastAt = 0;
 RTC_DATA_ATTR int degrees, rain, weatherCode;
 Preferences prefs;
@@ -40,6 +42,7 @@ time_t vvoTime(const char* raw) {
 bool fetch(const String& url, JsonDocument& out, JsonDocument& filter) {
   WiFiClientSecure tls;
   tls.setCACert(roots);
+  tls.setHandshakeTimeout(8); // Seconds, independent of the HTTP read timeout.
   HTTPClient http;
   http.useHTTP10(true);
   http.setTimeout(8000);
@@ -55,7 +58,7 @@ void departures() {
   StaticJsonDocument<768> filter;
   filter["Name"] = true; filter["Status"]["Code"] = true;
   auto row = filter["Departures"].createNestedObject();
-  for (auto k : {"LineName","Direction","State","RealTime","ScheduledTime","Mot"}) row[k] = true;
+  for (auto k : {"LineName","Direction","State","RealTime","ScheduledTime"}) row[k] = true;
   row["Platform"]["Name"] = true;
   DynamicJsonDocument data(24576);
   if (!fetch("https://webapi.vvo-online.de/dm?stopid=" + ids[stop] + "&format=json&limit=40", data, filter)
@@ -187,7 +190,78 @@ String formValue(String value) {
   return value;
 }
 
+// The touch connector is on the always-on supply. Only command a verified
+// GT911, since some T5 boards have no touch panel or another I2C device.
+void sleepTouch() {
+  if (!Wire.begin(BOARD_SDA, BOARD_SCL)) return;
+  Wire.setTimeOut(30);
+  for (uint8_t address : {0x14, 0x5D}) {
+    Wire.beginTransmission(address);
+    Wire.write(0x81);
+    Wire.write(0x40); // Product ID
+    if (Wire.endTransmission(false) != 0 ||
+        Wire.requestFrom(address, uint8_t(4)) != 4) continue;
+    char id[4];
+    Wire.readBytes(id, sizeof id);
+    if (memcmp(id, "911", 3) != 0 || id[3] != 0) continue;
+
+    pinMode(TOUCH_INT, OUTPUT_OPEN_DRAIN);
+    digitalWrite(TOUCH_INT, LOW);
+    delay(5);
+    Wire.beginTransmission(address);
+    Wire.write(0x80);
+    Wire.write(0x40);
+    Wire.write(0x05); // GT911 sleep command, INT must be low
+    bool accepted = Wire.endTransmission() == 0;
+    delay(60);
+    pinMode(TOUCH_INT, INPUT);
+    Serial.println(accepted ? "Touch sleep acknowledged" : "Touch sleep failed");
+    break;
+  }
+  Wire.end();
+}
+
+volatile bool switchRequested = false;
+volatile bool refreshRequested = false;
+void IRAM_ATTR switchPressed() { switchRequested = true; }
+void IRAM_ATTR refreshPressed() { refreshRequested = true; }
+
+// Returns only when a new press cancels normal dashboard shutdown.
+void sleepUntilButton(bool acceptPresses) {
+  uint64_t pins = (1ULL << BUTTON_1) | 1ULL;
+  if (acceptPresses) {
+    // GPIO0 is a display strobe. Listen only after showPage restores input mode.
+    // Keep the station interrupt active throughout shutdown.
+    attachInterrupt(0,refreshPressed,FALLING);
+    if (!digitalRead(0)) refreshRequested = true;
+    if (!digitalRead(BUTTON_1)) switchRequested = true;
+  } else {
+    // Setup timeout, allocation failure, or a button already held for five
+    // seconds. Avoid a wake loop on a key that never returns high.
+    unsigned long start = millis();
+    while ((!digitalRead(0) || !digitalRead(BUTTON_1)) && millis()-start < 500) delay(10);
+    if (!digitalRead(0)) pins &= ~1ULL;
+    if (!digitalRead(BUTTON_1)) pins &= ~(1ULL << BUTTON_1);
+  }
+  sleepTouch();
+  // R8 and R46 on T5 S3 v2.3/v2.4 pull both inputs high.
+  if (pins) esp_sleep_enable_ext1_wakeup(pins, ESP_EXT1_WAKEUP_ANY_LOW);
+  Serial.printf("Awake %lu ms, wake mask %llx\n", millis(), (unsigned long long)pins);
+  Serial.flush();
+  if (acceptPresses) {
+    detachInterrupt(0);
+    if (!digitalRead(0)) refreshRequested = true;
+    if (!digitalRead(BUTTON_1)) switchRequested = true;
+    if (switchRequested || refreshRequested) {
+      esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_EXT1);
+      return;
+    }
+  }
+  esp_deep_sleep_start();
+}
+
 void configureBoard() {
+  detachInterrupt(BUTTON_1);
   WiFi.disconnect();
   memset(page,255,W*H/2);
   char pass[13];
@@ -211,7 +285,9 @@ void configureBoard() {
   label(W*3/4,508,"Stay on LilyGo-Setup",64,1);
   showPage();
   WebServer server(80);
+  unsigned long lastActivity = millis();
   server.on("/",HTTP_GET,[&](){
+    lastActivity = millis();
     String html = R"HTML(<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <style>body{font:17px system-ui;max-width:430px;margin:2em auto;padding:0 16px}input,button{box-sizing:border-box;display:block;width:100%;padding:10px;font:inherit;margin:5px 0 16px}button{background:#123a38;color:white;border:0}</style>
 <h2>LilyGo dashboard</h2><form method=post action=/save>
@@ -231,6 +307,7 @@ Weather longitude<input name=lon type=number step=any required min=-180 max=180 
     server.send(200,"text/html",html);
   });
   server.on("/save",HTTP_POST,[&](){
+    lastActivity = millis();
     for (auto k : {"ssid","a","b","lat","lon"}) {
       if (!server.arg(k).length()) { server.send(400,"text/plain","Missing field"); return; }
     }
@@ -242,20 +319,28 @@ Weather longitude<input name=lon type=number step=any required min=-180 max=180 
     ESP.restart();
   });
   server.begin();
-  while (!digitalRead(BUTTON_1) || !digitalRead(0)) delay(10);
-  while (true) {
+  constexpr unsigned long setupTimeout = 5UL * 60 * 1000;
+  bool released = false;
+  bool configured = prefs.getString("ssid").length() > 0;
+  while (millis() - lastActivity < setupTimeout) {
     server.handleClient();
-    if ((!digitalRead(0) || !digitalRead(BUTTON_1)) && prefs.getString("ssid").length()) {
-      while (!digitalRead(0) || !digitalRead(BUTTON_1)) delay(10);
-      ESP.restart();
+    bool pressed = !digitalRead(0) || !digitalRead(BUTTON_1);
+    if (!pressed) released = true;
+    if (released && pressed && configured) {
+      while ((!digitalRead(0) || !digitalRead(BUTTON_1)) && millis()-lastActivity < setupTimeout) delay(10);
+      if (digitalRead(0) && digitalRead(BUTTON_1)) ESP.restart();
     }
-    delay(5);
+    delay(10);
   }
+  server.stop();
+  WiFi.mode(WIFI_OFF);
+  // Remove expired credentials from the persistent e-paper image.
+  memset(page,255,W*H/2);
+  label(W/2,240,"Setup timed out",100,1);
+  label(W/2,320,"Hold the station button for setup",78,1);
+  showPage();
+  sleepUntilButton(false);
 }
-
-// Only the dedicated station button can interrupt a display update.
-volatile bool switchRequested = false;
-void IRAM_ATTR switchPressed() { switchRequested = true; }
 
 void setup() {
   const uint64_t wakePins = esp_sleep_get_ext1_wakeup_status();
@@ -278,23 +363,24 @@ void setup() {
   }
   page = (uint8_t*)ps_malloc(W*H/2);
   strip = (uint8_t*)ps_malloc(W*stripHeight/2);
-  if (!page || !strip) return;
+  if (!page || !strip) sleepUntilButton(false);
   memset(page,255,W*H/2);
   epd_init();
   pinMode(0,INPUT_PULLUP);
   if (setupHeld || !prefs.getString("ssid").length()) configureBoard();
   switchRequested = (wakePins & (1ULL<<BUTTON_1)) || !digitalRead(BUTTON_1);
-  bool refreshRequested = wakePins & 1ULL;
+  refreshRequested = wakePins & 1ULL;
   attachInterrupt(BUTTON_1,switchPressed,FALLING);
   ids[0]=prefs.getString("a"); ids[1]=prefs.getString("b");
   platforms[0]=prefs.getString("pa"); platforms[1]=prefs.getString("pb");
-  do {
+  for (;;) {
     bool change = switchRequested;
     bool manual = change || refreshRequested;
     if (manual) {
       unsigned long pressed = millis();
       while (!digitalRead(BUTTON_1) || !digitalRead(0)) {
         if (!digitalRead(BUTTON_1) && millis()-pressed >= 2000) configureBoard();
+        if (millis()-pressed >= 5000) sleepUntilButton(false);
         delay(10);
       }
       delay(40);
@@ -308,35 +394,31 @@ void setup() {
     for (int i=0;i<16;i++) mv += analogReadMilliVolts(BATT_PIN);
     mv /= 8;
     int battery = mv < 2800 ? -1 : constrain((mv-3300)/9,0,100);
+    unsigned long wifiStart = millis();
     WiFi.mode(WIFI_STA);
-    WiFi.begin(prefs.getString("ssid").c_str(),prefs.getString("pass").c_str());
+    // A channel hint changes scan order without pinning a specific router.
+    WiFi.begin(prefs.getString("ssid").c_str(),prefs.getString("pass").c_str(),lastChannel);
     unsigned long start = millis();
     while (WiFi.status()!=WL_CONNECTED && millis()-start<12000 && !switchRequested) delay(50);
-    if (WiFi.status()==WL_CONNECTED) {
+    bool connected = WiFi.status()==WL_CONNECTED;
+    if (connected) lastChannel = WiFi.channel();
+    else if (!switchRequested) lastChannel = 0;
+    if (connected && !switchRequested) {
       configTzTime("CET-1CEST,M3.5.0,M10.5.0/3","pool.ntp.org","time.google.com");
       tm local;
-      if (getLocalTime(&local,10000)) { departures(); weather(); }
+      if (getLocalTime(&local,10000)) {
+        if (!switchRequested) departures();
+        if (!switchRequested) weather();
+      }
       else status = "Clock sync failed";
     } else status = "Wi-Fi offline";
     WiFi.mode(WIFI_OFF);
+    Serial.printf("Wi-Fi active %lu ms\n",millis()-wifiStart);
     if (!switchRequested) {
       memset(page,255,W*H/2);
       render(battery);
-      Serial.printf("Rendered stop %d, %d buses\n", stop+1, countBus);
+      sleepUntilButton(true);
     }
-  } while (switchRequested);
-  prefs.end();
-  detachInterrupt(BUTTON_1);
-  Serial.println("Sleeping until a button is pressed");
-  Serial.flush();
-  for (auto pin : {GPIO_NUM_21,GPIO_NUM_0}) {
-    rtc_gpio_init(pin);
-    rtc_gpio_set_direction(pin,RTC_GPIO_MODE_INPUT_ONLY);
-    rtc_gpio_pulldown_dis(pin);
-    rtc_gpio_pullup_en(pin);
   }
-  esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);
-  esp_sleep_enable_ext1_wakeup((1ULL<<BUTTON_1)|1ULL, ESP_EXT1_WAKEUP_ANY_LOW);
-  esp_deep_sleep_start();
 }
 void loop() { delay(1000); }

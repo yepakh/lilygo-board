@@ -17,9 +17,11 @@ void label(int anchor, int base, const char* value, int percent, int align = 0) 
   memset(strip, 255, W * stripHeight / 2);
   int32_t x = 5, y = baseline;
   writeln(&FiraSans, value, &x, &y, strip);
+  // Scan only the rendered label, retaining a glyph overhang margin.
+  const int scanWidth = min(W, int(x) + 50);
   int first = W, last = -1;
   for (int j = 0; j < stripHeight; ++j)
-    for (int i = 0; i < W; ++i)
+    for (int i = 0; i < scanWidth; ++i)
       if (shade(i,j) < 15) {
         first = min(first,i);
         last = max(last,i);
