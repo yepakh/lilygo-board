@@ -78,6 +78,7 @@ bool requestedOnBoot() {
 BOOT
   return requested;
 }
+void fallback() {}
 void requestFlow(Request& request) {
 REQUEST
 }

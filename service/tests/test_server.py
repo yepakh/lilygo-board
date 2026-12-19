@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -60,6 +61,91 @@ class ServiceTests(unittest.TestCase):
     def list_firmware(self):
         return json.loads(self.request('/api/firmware')[1])
 
+    def test_selected_binary_upload_preserves_applied_config_and_history(self):
+        selected = self.save()
+        self.assertEqual(self.request('/api/deployment', {
+            'firmware_id': selected, 'values': {'stop': '42'}})[0], 201)
+        original = json.loads(self.request('/api/deployment')[1])
+        self.assertGreater(original['image_uploaded_at'], 0)
+        self.save(image=None, template='new={{stop}}', description='Edited')
+        self.assertEqual(json.loads(self.request('/api/deployment')[1]), original)
+        self.save(name='Other', image=base64.b64encode(b'other').decode())
+        self.assertEqual(json.loads(self.request('/api/deployment')[1]), original)
+        self.save(image=base64.b64encode(b'v2').decode(), template='new={{stop}}')
+        updated = json.loads(self.request('/api/deployment')[1])
+        self.assertNotEqual(updated['id'], original['id'])
+        self.assertGreater(updated['image_uploaded_at'], original['image_uploaded_at'])
+        self.assertEqual(updated['config'], 'stop=42')
+        self.assertEqual(self.request('/api/deployments/%d/firmware.bin' % original['id']), (200, b'firmware-v1'))
+        self.assertEqual(self.request('/api/deployments/%d/firmware.bin' % updated['id']), (200, b'v2'))
+        self.stop_server()
+        self.start_server()
+        self.assertEqual(json.loads(self.request('/api/deployment')[1]), updated)
+        self.save(image=base64.b64encode(b'v3').decode())
+        self.assertGreater(json.loads(self.request('/api/deployment')[1])['image_uploaded_at'],
+                           updated['image_uploaded_at'])
+
+    def test_upload_clock_survives_clock_rollback_deletion_and_restart(self):
+        with patch('repository.time.time_ns', return_value=2_000_000_000):
+            ident = self.save()
+            first = self.list_firmware()[0]
+            self.assertEqual(first['image_uploaded_at'], 2000)
+            self.assertEqual(self.request('/api/firmware/%d' % ident,
+                                          {'revision': first['revision']}, method='DELETE')[0], 200)
+        self.stop_server()
+        self.start_server()
+        with patch('repository.time.time_ns', return_value=1_000_000_000):
+            self.save(name='Other')
+            self.assertEqual(self.list_firmware()[0]['image_uploaded_at'], 2001)
+            self.save(name='Other', image=None, description='Metadata')
+            self.assertEqual(self.list_firmware()[0]['image_uploaded_at'], 2001)
+            self.save(name='Other')
+            self.assertEqual(self.list_firmware()[0]['image_uploaded_at'], 2002)
+
+    def test_reapply_configuration_and_select_older_image_create_new_snapshots(self):
+        older = self.save(name='Older')
+        newer = self.save(name='Newer', image=base64.b64encode(b'newer').decode())
+        self.assertEqual(self.request('/api/deployment', {
+            'firmware_id': newer, 'values': {'stop': '1'}})[0], 201)
+        first = json.loads(self.request('/api/deployment')[1])
+        self.assertEqual(self.request('/api/deployment', {
+            'firmware_id': newer, 'values': {'stop': '2'}})[0], 201)
+        second = json.loads(self.request('/api/deployment')[1])
+        self.assertNotEqual(first['id'], second['id'])
+        self.assertEqual(first['image_uploaded_at'], second['image_uploaded_at'])
+        self.assertEqual(second['config'], 'stop=2')
+        self.assertEqual(self.request('/api/deployment', {
+            'firmware_id': older, 'values': {'stop': '3'}})[0], 201)
+        third = json.loads(self.request('/api/deployment')[1])
+        self.assertLess(third['image_uploaded_at'], second['image_uploaded_at'])
+        self.assertNotEqual(third['id'], second['id'])
+
+    def test_deleted_selected_entry_cannot_be_replaced_by_reused_id_or_name(self):
+        ident = self.save()
+        self.assertEqual(self.request('/api/deployment', {
+            'firmware_id': ident, 'values': {'stop': '42'}})[0], 201)
+        active = json.loads(self.request('/api/deployment')[1])
+        revision = self.list_firmware()[0]['revision']
+        self.assertEqual(self.request('/api/firmware/%d' % ident,
+                                      {'revision': revision}, method='DELETE')[0], 200)
+        self.assertEqual(self.save(image=base64.b64encode(b'new').decode()), ident)
+        self.save(image=base64.b64encode(b'newer').decode())
+        self.assertEqual(json.loads(self.request('/api/deployment')[1]), active)
+        self.assertEqual(self.request('/api/deployments/%d/firmware.bin' % active['id']),
+                         (200, b'firmware-v1'))
+
+    def test_invalid_upload_does_not_change_active_or_upload_clock(self):
+        ident = self.save()
+        self.assertEqual(self.request('/api/deployment', {
+            'firmware_id': ident, 'values': {'stop': '42'}})[0], 201)
+        active = json.loads(self.request('/api/deployment')[1])
+        before = self.list_firmware()
+        status, _ = self.request('/api/firmware', {
+            'name': 'Dashboard', 'template': '{{stop}}', 'image': 'invalid!'})
+        self.assertEqual(status, 400)
+        self.assertEqual(self.list_firmware(), before)
+        self.assertEqual(json.loads(self.request('/api/deployment')[1]), active)
+
     def test_active_deployment_name_is_a_persistent_snapshot(self):
         status, body = self.request('/api/deployment/status')
         self.assertEqual(status, 200)
@@ -71,6 +157,9 @@ class ServiceTests(unittest.TestCase):
         expected = {'id': deployment_id, 'firmware_name': 'Dashboard', 'firmware_name_source': 'confirmed'}
         self.assertEqual(json.loads(self.request('/api/deployment/status')[1]), expected)
         self.save(image=base64.b64encode(b'replacement').decode())
+        replacement = json.loads(self.request('/api/deployment')[1])
+        self.assertNotEqual(replacement['id'], deployment_id)
+        expected['id'] = replacement['id']
         revision = self.list_firmware()[0]['revision']
         self.assertEqual(self.request('/api/firmware/%d' % ident, {'revision': revision}, method='DELETE')[0], 200)
         self.stop_server()
@@ -189,9 +278,11 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.request('/api/deployment', {'firmware_id': ident, 'revision': original, 'values': {'stop': '1'}})[0], 201)
         active = json.loads(self.request('/api/deployment')[1])
         self.save(image=base64.b64encode(b'changed').decode())
+        replacement = json.loads(self.request('/api/deployment')[1])
+        self.assertNotEqual(active['id'], replacement['id'])
         self.assertEqual(self.request('/api/deployment', {'firmware_id': ident, 'revision': original, 'values': {'stop': '1'}})[0], 409)
         self.assertEqual(self.request('/api/deployment', {'firmware_id': ident, 'revision': None, 'values': {'stop': '1'}})[0], 409)
-        self.assertEqual(json.loads(self.request('/api/deployment')[1]), active)
+        self.assertEqual(json.loads(self.request('/api/deployment')[1]), replacement)
 
     def test_json_template_renders_strings_and_rejects_bad_json(self):
         template = (Path(server.__file__).resolve().parents[1] / 'apps/Dashboard/config-template.txt').read_text(encoding='utf-8-sig')
@@ -233,6 +324,35 @@ class ServiceTests(unittest.TestCase):
 
 
 class MigrationTests(unittest.TestCase):
+    def test_existing_confirmed_snapshot_links_once_with_unknown_timestamp(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'old.sqlite3'
+            with closing(sqlite3.connect(path)) as db:
+                db.executescript("""
+                    CREATE TABLE firmware (id INTEGER PRIMARY KEY, name TEXT NOT NULL,
+                        image BLOB NOT NULL, template TEXT NOT NULL);
+                    CREATE TABLE deployments (id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        image BLOB NOT NULL, config TEXT NOT NULL,
+                        firmware_name TEXT, firmware_name_source TEXT);
+                    CREATE TABLE active (id INTEGER NOT NULL);
+                """)
+                db.execute('INSERT INTO firmware VALUES (1, ?, ?, ?)', ('Dashboard', b'old', ''))
+                db.execute('INSERT INTO deployments VALUES (1, ?, ?, ?, ?)',
+                           (b'old', 'saved=config', 'Dashboard', 'confirmed'))
+                db.execute('INSERT INTO deployments VALUES (2, ?, ?, ?, ?)',
+                           (b'old', 'other=config', 'Dashboard', 'inferred'))
+                db.execute('INSERT INTO active VALUES (1)')
+                db.commit()
+            server.init_db(path)
+            server.init_db(path)
+            with closing(sqlite3.connect(path)) as db:
+                key, stamp = db.execute('SELECT entry_key, image_uploaded_at FROM firmware').fetchone()
+                snapshots = db.execute(
+                    'SELECT entry_key, image_uploaded_at, config FROM deployments ORDER BY id').fetchall()
+                self.assertTrue(key)
+                self.assertEqual(stamp, 0)
+                self.assertEqual(snapshots, [(key, 0, 'saved=config'), (None, 0, 'other=config')])
+
     def test_legacy_active_name_requires_a_unique_image_match(self):
         for names, expected in ((['Dashboard'], 'Dashboard'),
                                 (['Dashboard', 'Other'], None), ([], None)):

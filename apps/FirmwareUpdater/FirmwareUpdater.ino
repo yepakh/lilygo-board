@@ -1,6 +1,10 @@
 #include <WiFi.h>
 #include <HTTPClient.h>
-#include <HTTPUpdate.h>
+#define ARDUINOJSON_USE_LONG_LONG 1
+#include "deployment.h"
+#include <memory>
+#include <new>
+#include <inttypes.h>
 #include <ArduinoJson.h>
 #include <Preferences.h>
 #include <esp_sleep.h>
@@ -128,55 +132,113 @@ void setup() {
     ESP.restart();
   }
   prefs.end();
+  Preferences state;
+  if (!state.begin("updater", false)) retry("Cannot open updater storage.");
+  InstalledDeployment installed{};
+  if (!findInstalled(state, installed)) retry("Cannot record installed firmware.");
+  std::unique_ptr<PendingDeployment> pending(new (std::nothrow) PendingDeployment{});
+  if (!pending) retry("Cannot allocate updater storage.");
+
+  // Finish a transaction interrupted after image validation before contacting
+  // the manager. The old slot remains intact until the new one is selected.
+  if (readPending(state, *pending)) {
+    if (deploymentAction(installed.identity, pending->installed.identity) == DeploymentAction::None) {
+      state.remove("pending");
+      state.end();
+      startInstalled(installed);
+      retry("Cannot start installed firmware.");
+    }
+    PendingStore store{state, *pending};
+    if (completeDeployment(store)) installed = pending->installed;
+    else Serial.println("Could not complete pending deployment.");
+    state.end();
+    startInstalled(installed);
+    retry("Cannot start installed firmware.");
+  }
+
+  auto fallback = [&]() {
+    state.end();
+    startInstalled(installed);
+  };
+
   WiFi.mode(WIFI_STA);
   WiFi.begin(ssid.c_str(), password.c_str());
-  Serial.println("Connecting to Wi-Fi...");
   unsigned long start = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - start < 20000) delay(100);
-  if (WiFi.status() != WL_CONNECTED) retry("Wi-Fi connection failed; retrying.");
+  if (WiFi.status() != WL_CONNECTED) {
+    fallback();
+    retry("Wi-Fi connection failed; retrying.");
+  }
   if (manager.endsWith("/")) manager.remove(manager.length()-1);
 
   WiFiClient client;
   HTTPClient request;
-  if (!request.begin(client, manager + "/api/deployment")) retry("Cannot open deployment request.");
+  request.setConnectTimeout(10000);
+  request.setTimeout(15000);
+  if (!request.begin(client, manager + "/api/deployment")) {
+    fallback();
+    retry("Cannot open deployment request.");
+  }
   int status = request.GET();
   if (status != HTTP_CODE_OK) {
     Serial.printf("Deployment request failed (HTTP status %d)\n", status);
     request.end();
+    fallback();
     retry("Deployment request failed; retrying.", status);
   }
   DynamicJsonDocument deployment(8192);
   DeserializationError error = deserializeJson(deployment, request.getStream());
   request.end();
-  if (error || !deployment["id"].is<unsigned long>() || !deployment["config"].is<const char*>()) retry("Invalid deployment; retrying.");
-  unsigned long id = deployment["id"].as<unsigned long>();
+  if (error || !deployment["id"].is<uint64_t>() || !deployment["config"].is<const char*>()) {
+    fallback();
+    retry("Invalid deployment; retrying.");
+  }
+  DeploymentIdentity next{deployment["id"].as<uint64_t>(), deployment["image_uploaded_at"].as<uint64_t>()};
   String config = deployment["config"].as<String>();
-  if (!id || config.length() > 2048) retry("Invalid configuration; retrying.");
+  if (!next.id || config.length() > maxDeploymentConfig) {
+    fallback();
+    retry("Invalid configuration; retrying.");
+  }
 
-  // Store configuration before flashing; the updater itself does not consume it.
-  Preferences preferences;
-  if (!preferences.begin("fwconfig", false)) retry("Cannot open configuration storage.");
-  preferences.putString("config", config);
-  bool saved = preferences.isKey("config") && preferences.getString("config") == config;
-  preferences.end();
-  if (!saved) retry("Cannot save configuration; retrying.");
+  DeploymentAction action = deploymentAction(installed.identity, next);
+  if (action == DeploymentAction::None) {
+    fallback();
+    retry("Cannot start installed firmware.");
+  }
 
-  // Older target images read dashboard/ssid and dashboard/pass directly.
-  if (!prefs.begin("dashboard", false)) retry("Cannot open legacy Wi-Fi storage.");
+  int slot = installed.slot;
+  if (action == DeploymentAction::Install) {
+    slot = nextOtaSlot(installed.slot);
+    char idText[24];
+    snprintf(idText, sizeof idText, "%" PRIu64, next.id);
+    String url = manager + "/api/deployments/" + idText + "/firmware.bin";
+    Serial.println("Downloading firmware...");
+    if (!downloadSlot(url, slot)) {
+      fallback();
+      retry("Firmware download failed; retrying.");
+    }
+  }
+
+  // Keep the legacy Wi-Fi keys available to independently built older apps.
+  if (!prefs.begin("dashboard", false)) {
+    fallback();
+    retry("Cannot open legacy Wi-Fi storage.");
+  }
   LegacyWifiStore legacy{prefs};
   bool compatible = syncLegacyWifi(legacy, connection);
   prefs.end();
-  if (!compatible) retry("Cannot prepare Wi-Fi settings for the target firmware.");
-  Serial.println("Downloading firmware...");
-  httpUpdate.rebootOnUpdate(false);
-  String url = manager + "/api/deployments/" + String(id) + "/firmware.bin";
-  t_httpUpdate_return result = httpUpdate.update(client, url);
-  if (result == HTTP_UPDATE_OK) {
-    Serial.println("Update installed; restarting.");
-    ESP.restart();
+  if (!compatible || !stageDeployment(state, *pending, next, slot, config)) {
+    fallback();
+    retry("Cannot stage deployment; retrying.");
   }
-  Serial.printf("Update failed (code %d)\n", httpUpdate.getLastError());
-  retry("Retrying update.");
+  PendingStore store{state, *pending};
+  if (!completeDeployment(store)) {
+    fallback();
+    retry("Cannot complete deployment; retrying.");
+  }
+  installed = pending->installed;
+  fallback();
+  retry("Cannot start installed firmware.");
 }
 
 void loop() { delay(1000); }
