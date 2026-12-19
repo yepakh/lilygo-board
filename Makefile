@@ -4,7 +4,7 @@ FQBN ?= esp32:esp32:esp32s3:CDCOnBoot=cdc,FlashSize=16M,PartitionScheme=app3M_fa
 # Optional paths for portable Arduino installations.
 ARDUINO_CONFIG_DIR ?=
 EPD_LIBRARY ?=
-CLI_FLAGS = $(if $(ARDUINO_CONFIG_DIR),--config-dir "$(ARDUINO_CONFIG_DIR)") $(if $(EPD_LIBRARY),--library "$(EPD_LIBRARY)")
+CLI_FLAGS = --library "libraries/LilyGoSetup" $(if $(ARDUINO_CONFIG_DIR),--config-dir "$(ARDUINO_CONFIG_DIR)") $(if $(EPD_LIBRARY),--library "$(EPD_LIBRARY)")
 
 APPS := Dashboard DashboardPreview BusScheduler FirmwareUpdater
 
@@ -26,3 +26,10 @@ test-dashboard-config:
 	mkdir -p build/tests
 	$(CXX) -std=c++11 -Wall -Wextra -Werror apps/Dashboard/tests/manager_config_test.cpp -o build/tests/dashboard-config-test
 	./build/tests/dashboard-config-test
+
+
+.PHONY: test-wifi-setup
+test-wifi-setup:
+	mkdir -p build/tests
+	$(CXX) -std=c++11 -Wall -Wextra -Werror libraries/LilyGoSetup/tests/setup_config_test.cpp -o build/tests/wifi-setup-test
+	./build/tests/wifi-setup-test

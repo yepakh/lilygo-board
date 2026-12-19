@@ -26,6 +26,10 @@ Reference hardware files are in the [LilyGo-EPD47 schematics](https://github.com
 - `apps/DashboardPreview` is the static layout preview.
 - `apps/BusScheduler` is the original scheduler. Its private `secrets.h` was not present in the cloned repository.
 
+The Dashboard and FirmwareUpdater share QR setup and Wi-Fi settings. The updater opens setup when connection settings are missing. Hold GPIO21 for two seconds during updater startup to edit them. Join the temporary LilyGo-Setup network using the displayed QR code or password, then scan the second QR code. Enter the firmware manager HTTP origin and save. Saved passwords are never displayed. Leaving the password blank preserves it for the same Wi-Fi name. Setup expires after five minutes without a request. Dashboard setup also retains its stop and weather fields.
+
+The manager URL and Wi-Fi credentials persist in ESP32 Preferences across updates. To supply a local default URL at build time, copy `libraries/LilyGoSetup/src/LilyGoSetupLocal.example.h` to `LilyGoSetupLocal.h` in the same directory and edit it. The local file is ignored by Git. A saved URL takes precedence.
+
 The dashboard uses VVO departures and Open-Meteo weather. It stores Wi-Fi and stop settings in ESP32 Preferences. The local setup page runs on the board's temporary Wi-Fi network. The setup screen displays QR codes and a temporary password. Stop 1 is Bannewitzer Straße, ID 33000736, platform 1. Stop 2 is Südhöhe, ID 33000733, platform 4. Saved settings can be edited in setup.
 
 ## Local build on this machine
@@ -47,7 +51,7 @@ Check the actual port before uploading. Compilation and uploading may need acces
 
 From the repository root, run `make Dashboard`, `make DashboardPreview`, `make BusScheduler`, or `make FirmwareUpdater`. Run `make` to build all four. Each app's binaries are exported to `build/firmware/<App>/` and intermediate files go to `build/cache/<App>/`. Use the `<App>.ino.bin` application image for the firmware manager.
 
-Install GNU Make, Arduino CLI, ESP32 Arduino core 2.0.17, ArduinoJson 6.21.5 and the LilyGo-EPD47 library. The dashboard also requires the QR code library providing `qrcode.h`. Copy `apps/FirmwareUpdater/config.example.h` to `config.h` in that folder and set its values before building the updater. BusScheduler requires its private `secrets.h` from `secrets.example.h`.
+Install GNU Make, Arduino CLI, ESP32 Arduino core 2.0.17, ArduinoJson 6.21.5 and the LilyGo-EPD47 library. The ESP32 core provides the QR code encoder. The Makefile includes the shared LilyGoSetup library. BusScheduler requires its private `secrets.h` from `secrets.example.h`.
 
 Override tool paths as needed, for example in PowerShell
 
@@ -58,3 +62,5 @@ make Dashboard ARDUINO_CLI=arduino-cli ARDUINO_CONFIG_DIR=C:/tools/arduino-confi
 `FQBN` can also be overridden. Windows may require a short drive mapping for the Arduino tools to avoid path length limits.
 
 Run `make test-dashboard-config` to compile and run the host C++ validation test. A C++11 compiler is required.
+
+Run `make test-wifi-setup` to test connection validation and credential compatibility with a host C++11 compiler.

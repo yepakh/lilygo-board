@@ -3,7 +3,8 @@
 #include <HTTPUpdate.h>
 #include <ArduinoJson.h>
 #include <Preferences.h>
-#include "config.h"
+#include <esp_sleep.h>
+#include <LilyGoSetup.h>
 
 void retry(const char* message) {
   Serial.println(message);
@@ -11,20 +12,74 @@ void retry(const char* message) {
   ESP.restart();
 }
 
+constexpr int setupButton = 21;
+
+void showPage() {
+  pinMode(0, OUTPUT);
+  epd_poweron();
+  epd_clear();
+  epd_draw_grayscale_image(epd_full_screen(), page);
+  epd_poweroff_all();
+  pinMode(0, INPUT_PULLUP);
+}
+
+bool setupButtonHeld() {
+  if (digitalRead(setupButton)) return false;
+  unsigned long start = millis();
+  while (!digitalRead(setupButton)) {
+    if (millis() - start >= 2000) return true;
+    delay(10);
+  }
+  return false;
+}
+
 void setup() {
   Serial.begin(115200);
   delay(1000);
+  pinMode(setupButton, INPUT_PULLUP);
+  pinMode(0, INPUT_PULLUP);
   WiFi.persistent(false);
+  Preferences prefs;
+  if (!prefs.begin("dashboard", false)) retry("Cannot open connection storage.");
+  String ssid = prefs.getString("ssid");
+  String password = prefs.getString("pass");
+  String manager = serviceUrl(prefs);
+  bool requested = setupButtonHeld();
+  if (requested || !validWifiFields(ssid.c_str(), password.c_str(), manager.c_str())) {
+    page = (uint8_t*)ps_malloc(W*H/2);
+    strip = (uint8_t*)ps_malloc(W*stripHeight/2);
+    if (!page || !strip) retry("Cannot allocate setup display.");
+    epd_init();
+    SetupResult result = runLilyGoSetup(prefs, "", nullptr, nullptr);
+    memset(page, 255, W*H/2);
+    if (result != SetupResult::Saved) {
+      label(W/2,240,result == SetupResult::Failed ? "Setup failed" : "Setup timed out",100,1);
+      label(W/2,320,"Hold station button for setup",78,1);
+      showPage();
+    }
+    prefs.end();
+    if (result != SetupResult::Saved) {
+      // Avoid repeatedly reopening an unconfigured access point after timeout.
+      unsigned long releasedAt = millis();
+      while (!digitalRead(setupButton) && millis() - releasedAt < 500) delay(10);
+      if (digitalRead(setupButton))
+        esp_sleep_enable_ext1_wakeup(1ULL << setupButton, ESP_EXT1_WAKEUP_ANY_LOW);
+      esp_deep_sleep_start();
+    }
+    ESP.restart();
+  }
+  prefs.end();
   WiFi.mode(WIFI_STA);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  WiFi.begin(ssid.c_str(), password.c_str());
   Serial.println("Connecting to Wi-Fi...");
   unsigned long start = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - start < 20000) delay(100);
   if (WiFi.status() != WL_CONNECTED) retry("Wi-Fi connection failed; retrying.");
+  if (manager.endsWith("/")) manager.remove(manager.length()-1);
 
   WiFiClient client;
   HTTPClient request;
-  if (!request.begin(client, String(SERVICE_URL) + "/api/deployment")) retry("Cannot open deployment request.");
+  if (!request.begin(client, manager + "/api/deployment")) retry("Cannot open deployment request.");
   int status = request.GET();
   if (status != HTTP_CODE_OK) { request.end(); retry("No deployment available; retrying."); }
   DynamicJsonDocument deployment(8192);
@@ -45,7 +100,7 @@ void setup() {
 
   Serial.println("Downloading firmware...");
   httpUpdate.rebootOnUpdate(false);
-  String url = String(SERVICE_URL) + "/api/deployments/" + String(id) + "/firmware.bin";
+  String url = manager + "/api/deployments/" + String(id) + "/firmware.bin";
   t_httpUpdate_return result = httpUpdate.update(client, url);
   if (result == HTTP_UPDATE_OK) {
     Serial.println("Update installed; restarting.");

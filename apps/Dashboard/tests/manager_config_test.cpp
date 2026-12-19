@@ -31,6 +31,10 @@ int main() {
 
   const char* values[] = {"51.05", "13.74", "33000736", "1", "33000733", "4"};
   assert(validDashboardConfig(values));
+  values[3] = ""; values[5] = "";
+  assert(validDashboardSetup(values));
+  assert(!validDashboardConfig(values));
+  values[3] = "1"; values[5] = "4";
   values[0] = "-90"; values[1] = "180"; assert(validDashboardConfig(values));
   values[0] = "90.01"; assert(!validDashboardConfig(values));
   values[0] = "nan"; assert(!validDashboardConfig(values));
