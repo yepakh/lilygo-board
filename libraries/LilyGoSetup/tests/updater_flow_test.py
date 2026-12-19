@@ -13,9 +13,9 @@ start = source.index("void retry(")
 end = source.index("constexpr int setupButton", start)
 retry = source[start:end]
 start = source.index("bool setupButtonHeld() {")
-end = source.index("void setup()", start)
+end = source.index("void markUpdaterSleep()", start)
 button = source[start:end]
-start = source.index("  bool requested = esp_reset_reason()")
+start = source.index("  bool requested =")
 end = source.index("\n", source.index("  if (!requested) requested = setupButtonHeld();", start))
 boot = source[start:end]
 # Every path into an installed app must first synchronize legacy Wi-Fi.
@@ -45,6 +45,11 @@ unsigned long pressUntil=9000;
 constexpr int ESP_RST_SW=3;
 int resetReason=0;
 int esp_reset_reason() { return resetReason; }
+constexpr int ESP_SLEEP_WAKEUP_EXT1=4;
+int wakeCause=0;
+unsigned long long wakePins=0;
+int esp_sleep_get_wakeup_cause() { return wakeCause; }
+unsigned long long esp_sleep_get_ext1_wakeup_status() { return wakePins; }
 int visibleStatus=0;
 std::string serialLog;
 struct Preferences { void end() {} } prefs;
@@ -65,7 +70,10 @@ SetupWakeSource setupWakeSource(bool released) { return released ? SetupWakeSour
 void label(int,int,const char*,int,int) {}
 void showPage() { refreshed=true; }
 void showUpdaterStatus(const char*, int status=0) { refreshed=true; visibleStatus=status; }
-SetupResult runLilyGoSetup(Preferences&, const char*, void*, void*) { return SetupResult::Saved; }
+SetupResult setupResult = SetupResult::Saved;
+bool updaterSleepMarked = false, markedBeforeSleep = false;
+void markUpdaterSleep() { updaterSleepMarked = true; }
+SetupResult runLilyGoSetup(Preferences&, const char*, void*, void*) { return setupResult; }
 unsigned long millis() { return clockMs; }
 int digitalRead(int) { return !(simulatePress && clockMs >= 5000 && clockMs < pressUntil); }
 void delay(int ms) { clockMs += ms; }
@@ -73,7 +81,7 @@ BUTTON
 void esp_sleep_enable_ext1_wakeup(unsigned long long,int) {}
 constexpr int ESP_EXT1_WAKEUP_ANY_LOW=1;
 void esp_sleep_enable_timer_wakeup(unsigned long long) {}
-void esp_deep_sleep_start() { throw std::runtime_error("sleep"); }
+void esp_deep_sleep_start() { markedBeforeSleep = updaterSleepMarked; throw std::runtime_error("sleep"); }
 void savedFlow() {
 SETUP
 }
@@ -91,6 +99,16 @@ int main() {
   savedFlow();
   bool ok = restarted && refreshedBeforeRestart;
   if (!ok) puts("RED: saved setup restarts without refreshing the QR screen");
+  for (SetupResult result : {SetupResult::Timeout, SetupResult::Failed, SetupResult::Exit}) {
+    setupResult = result;
+    updaterSleepMarked = markedBeforeSleep = false;
+    try { savedFlow(); } catch (const std::runtime_error&) {}
+    if (!markedBeforeSleep) {
+      puts("RED: setup sleep does not mark its origin before entering deep sleep");
+      ok = false;
+    }
+  }
+  setupResult = SetupResult::Saved;
   for (int status : {-1, 404}) {
     Request request; request.code = status;
     serialLog.clear();
@@ -112,6 +130,12 @@ int main() {
     puts("RED: setup request is not consumed after restart");
     ok=false;
   }
+  resetReason=0; wakeCause=ESP_SLEEP_WAKEUP_EXT1; wakePins=1ULL << setupButton;
+  if (!requestedOnBoot()) {
+    puts("RED: setup button wake does not reopen setup");
+    ok=false;
+  }
+  wakeCause=0; wakePins=0;
   clockMs=0; restarted=false; simulatePress=true; pressUntil=6000;
   retry("Retrying update.");
   if (!restarted || restartAt != 30000 || setupRequest != 0) {

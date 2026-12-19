@@ -13,11 +13,13 @@ void __attribute__((noreturn)) call_start_cpu0(void) {
     if (!bootloader_utility_load_partition_table(&state)) bootloader_reset();
     const int reason = bootloader_common_get_reset_reason(0);
     volatile uint32_t *const ticket = (volatile uint32_t *)LILYGO_BOOT_TICKET_ADDRESS;
-    const uint32_t value = reason == RTC_SW_SYS_RESET || reason == RTC_SW_CPU_RESET ? *ticket : 0;
-    if (reason != DEEPSLEEP_RESET) *ticket = 0;
+    const bool softwareReset = reason == RTC_SW_SYS_RESET || reason == RTC_SW_CPU_RESET;
+    const bool deepSleep = reason == DEEPSLEEP_RESET;
+    const uint32_t value = softwareReset || deepSleep ? *ticket : 0;
+    // Leave application RTC memory untouched on ordinary deep-sleep wake.
+    if (!deepSleep || value == LILYGO_SETUP_SLEEP_MAGIC) *ticket = 0;
     int index = FACTORY_INDEX;
-    if (lilygoBootInstalledApp(reason == DEEPSLEEP_RESET,
-                              reason == RTC_SW_SYS_RESET || reason == RTC_SW_CPU_RESET, value)) {
+    if (lilygoBootInstalledApp(deepSleep, softwareReset, value)) {
         index = bootloader_utility_get_selected_boot_partition(&state);
         if (index == INVALID_INDEX) index = FACTORY_INDEX;
     }

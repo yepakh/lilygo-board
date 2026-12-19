@@ -25,6 +25,12 @@ int main() {
   assert(!lilygoBootInstalledApp(false, true, 0));
   assert(lilygoBootInstalledApp(false, true, LILYGO_BOOT_TICKET_MAGIC));
   assert(lilygoBootInstalledApp(true, false, 0));
+  // With an OTA app selected and a pending journal, updater-originated sleep
+  // must return to the factory updater to reconcile the journal.
+  assert(!lilygoBootInstalledApp(true, false, LILYGO_SETUP_SLEEP_MAGIC));
+  // An independently built app's sleep still resumes that selected app.
+  assert(lilygoBootInstalledApp(true, false, 0));
+  assert(lilygoBootInstalledApp(true, false, LILYGO_BOOT_TICKET_MAGIC));
 
   DeploymentIdentity old{7, 1000};
   assert(deploymentAction(old, {7, 1000}) == DeploymentAction::None);

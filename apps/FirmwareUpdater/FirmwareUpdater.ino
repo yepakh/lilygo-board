@@ -91,6 +91,11 @@ bool setupButtonHeld() {
   return false;
 }
 
+void markUpdaterSleep() {
+  *reinterpret_cast<volatile uint32_t*>(LILYGO_BOOT_TICKET_ADDRESS) = LILYGO_SETUP_SLEEP_MAGIC;
+  esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_SLOW_MEM, ESP_PD_OPTION_ON);
+}
+
 void setup() {
   Serial.begin(115200);
   delay(1000);
@@ -104,7 +109,9 @@ void setup() {
   String ssid = connection.ssid;
   String password = connection.password;
   String manager = connection.url;
-  bool requested = esp_reset_reason() == ESP_RST_SW && setupRequest == setupRequestMagic;
+  bool requested = (esp_reset_reason() == ESP_RST_SW && setupRequest == setupRequestMagic) ||
+      (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT1 &&
+       (esp_sleep_get_ext1_wakeup_status() & (1ULL << setupButton)));
   setupRequest = 0;
   if (!requested) requested = setupButtonHeld();
   if (requested || !validWifiFields(ssid.c_str(), password.c_str(), manager.c_str())) {
@@ -126,6 +133,7 @@ void setup() {
         esp_sleep_enable_ext1_wakeup(1ULL << setupButton, ESP_EXT1_WAKEUP_ANY_LOW);
       else
         esp_sleep_enable_timer_wakeup(30ULL * 1000000);
+      markUpdaterSleep();
       esp_deep_sleep_start();
     }
     showUpdaterStatus("Settings saved. Restarting.");
