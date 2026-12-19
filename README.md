@@ -56,3 +56,5 @@ make Dashboard ARDUINO_CLI=arduino-cli ARDUINO_CONFIG_DIR=C:/tools/arduino-confi
 ```
 
 `FQBN` can also be overridden. Windows may require a short drive mapping for the Arduino tools to avoid path length limits.
+
+Run `make test-dashboard-config` to compile and run the host C++ validation test. A C++11 compiler is required.

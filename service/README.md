@@ -31,7 +31,7 @@ The updater is replaced by the downloaded application. Further updates require O
 
 **Security:** the UI, firmware, and configuration use unauthenticated HTTP and are stored unencrypted. Anyone with LAN access can read configuration or change the firmware. Use only on a trusted, isolated network, never expose the service to the internet, and do not use sensitive credentials until authenticated transport and protected storage are implemented.
 
-Firmware names are case-sensitive and unique. Saving an existing name replaces its image and template. Use Delete firmware to remove the selected entry. Existing deployments remain available. The database persists across restarts when the same `--data` path is used. Use a persistent volume when running in Docker. Existing databases with duplicate names must be resolved before the service starts.
+Firmware names are case-sensitive and unique. Saving an existing name replaces its image and template. Use Delete firmware to remove the selected entry. Existing deployments remain available. The database persists across restarts when the same `--data` path is used. Use a persistent volume when running in Docker. Existing duplicate names are migrated by keeping the newest entry under its original name and renaming older entries. Images and IDs are preserved.
 
 ## HTTP API
 
@@ -52,3 +52,9 @@ Run `npm install` and `npm run build` in `frontend/` before starting the Python 
 ## Descriptions and settings
 
 Manifests can include a `description` string and `default_values`, an object mapping template variable names to strings. Defaults may omit variables, which start empty. The management page can also edit both fields. The selection page loads the last successfully applied values for each firmware, falling back to defaults for missing values. Reset to defaults changes the form; apply the firmware to save those values as the last used configuration. Editing a firmware entry preserves its last-used values for variables still present in the template. Saved configuration can contain sensitive data and is stored unencrypted in the database.
+
+## Tests
+
+Run `python -m unittest discover -s service/tests -p "test_*.py"` for the service and manifest uploader. Run `npm test --prefix frontend` for the frontend tests. The tests use temporary databases and mocked frontend requests.
+
+For the end-to-end test, run `npm run build --prefix frontend` then `npm run test:e2e --prefix frontend`. Install Playwright Chromium with `npx playwright install chromium` from `frontend/`, or set `PLAYWRIGHT_BROWSER_PATH` to an installed Chromium-compatible browser. The test starts its own loopback service with a temporary database and synthetic firmware.

@@ -20,3 +20,9 @@ help:
 	@echo Build all apps with make, or one with make Dashboard
 	@echo Apps: $(APPS)
 	@echo Application binaries are in build/firmware/APP/
+
+.PHONY: test-dashboard-config
+test-dashboard-config:
+	mkdir -p build/tests
+	$(CXX) -std=c++11 -Wall -Wextra -Werror apps/Dashboard/tests/manager_config_test.cpp -o build/tests/dashboard-config-test
+	./build/tests/dashboard-config-test

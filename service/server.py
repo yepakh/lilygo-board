@@ -34,9 +34,22 @@ def init_db(path):
         for name, definition in [('description', "TEXT NOT NULL DEFAULT ''"), ('default_values', "TEXT NOT NULL DEFAULT '{}'"), ('last_values', 'TEXT')]:
             if name not in columns:
                 db.execute('ALTER TABLE firmware ADD COLUMN ' + name + ' ' + definition)
+        # Older databases allowed duplicate names. Keep the newest name and
+        # rename older entries without changing their IDs or image contents.
+        occupied = {row[0] for row in db.execute('SELECT name FROM firmware')}
         duplicates = db.execute('SELECT name FROM firmware GROUP BY name HAVING count(*) > 1').fetchall()
-        if duplicates:
-            raise RuntimeError('Duplicate firmware names exist; resolve them before starting: ' + ', '.join(row[0] for row in duplicates))
+        for (name,) in duplicates:
+            rows = db.execute('SELECT id FROM firmware WHERE name=? ORDER BY id DESC', (name,)).fetchall()
+            for (firmware_id,) in rows[1:]:
+                suffix = ' (legacy %d)' % firmware_id
+                candidate = name[:120-len(suffix)] + suffix
+                counter = 2
+                while candidate in occupied:
+                    suffix = ' (legacy %d-%d)' % (firmware_id, counter)
+                    candidate = name[:120-len(suffix)] + suffix
+                    counter += 1
+                db.execute('UPDATE firmware SET name=? WHERE id=?', (candidate, firmware_id))
+                occupied.add(candidate)
         db.execute('CREATE UNIQUE INDEX IF NOT EXISTS firmware_unique_name ON firmware(name)')
         db.commit()
 

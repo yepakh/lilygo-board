@@ -10,6 +10,7 @@
 #include "utilities.h"
 #include "roots.h"
 #include "display.h"
+#include "manager_config.h"
 
 constexpr int maxDepartures = 6;
 RTC_DATA_ATTR int stop = 0;
@@ -355,18 +356,13 @@ void applyManagerConfig() {
   }
   const char* names[] = {"latitude", "longitude", "stop_1_id", "stop_1_platform", "stop_2_id", "stop_2_platform"};
   const char* keys[] = {"lat", "lon", "a", "pa", "b", "pb"};
-  for (const char* name : names) {
-    if (!doc[name].is<const char*>() || !strlen(doc[name].as<const char*>()) || strlen(doc[name].as<const char*>()) > 100) {
-      Serial.println("Invalid Dashboard configuration; keeping previous settings.");
-      incoming.end();
-      return;
-    }
+  const char* values[6];
+  for (int i = 0; i < 6; ++i) values[i] = doc[names[i]].as<const char*>();
+  if (!validDashboardConfig(values)) {
+    Serial.println("Invalid Dashboard configuration; keeping previous settings.");
+    incoming.end();
+    return;
   }
-  char* end = nullptr;
-  double lat = strtod(doc["latitude"].as<const char*>(), &end);
-  if (!end || *end || !isfinite(lat) || lat < -90 || lat > 90) { incoming.end(); return; }
-  double lon = strtod(doc["longitude"].as<const char*>(), &end);
-  if (!end || *end || !isfinite(lon) || lon < -180 || lon > 180) { incoming.end(); return; }
   bool saved = true;
   for (int i = 0; i < 6; ++i) {
     const char* value = doc[names[i]].as<const char*>();
