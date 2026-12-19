@@ -4,11 +4,18 @@
 #include <ArduinoJson.h>
 #include <Preferences.h>
 #include <esp_sleep.h>
+#include <esp_system.h>
+#include <esp_attr.h>
 #include <driver/rtc_io.h>
 #include <LilyGoSetup.h>
 
-void retry(const char* message) {
+void showUpdaterStatus(const char* message, int status = 0);
+
+void retry(const char* message, int status = 0);
+
+void retry(const char* message, int status) {
   Serial.println(message);
+  showUpdaterStatus(message, status);
   delay(30000);
   ESP.restart();
 }
@@ -24,6 +31,40 @@ void showPage() {
   pinMode(0, INPUT_PULLUP);
 }
 
+RTC_NOINIT_ATTR uint32_t lastUpdaterNotice;
+
+bool initUpdaterDisplay() {
+  if (page && strip) return true;
+  page = (uint8_t*)ps_malloc(W*H/2);
+  strip = (uint8_t*)ps_malloc(W*stripHeight/2);
+  if (!page || !strip) {
+    free(page);
+    free(strip);
+    page = strip = nullptr;
+    return false;
+  }
+  epd_init();
+  return true;
+}
+
+void showUpdaterStatus(const char* message, int status) {
+  if (!initUpdaterDisplay()) return;
+  uint32_t key = 2166136261UL;
+  for (const char* p = message; *p; ++p) key = (key ^ (uint8_t)*p) * 16777619UL;
+  key = (key ^ (uint32_t)status) * 16777619UL;
+  if (!key) key = 1;
+  // A retry preserves the e-paper image across a software reset.
+  if (esp_reset_reason() == ESP_RST_SW && lastUpdaterNotice == key) return;
+  memset(page, 255, W*H/2);
+  label(W/2,240,message,80,1);
+  if (status) {
+    char detail[32];
+    snprintf(detail, sizeof detail, "HTTP status: %d", status);
+    label(W/2,320,detail,64,1);
+  }
+  showPage();
+  lastUpdaterNotice = key;
+}
 bool setupButtonHeld() {
   if (digitalRead(setupButton)) return false;
   unsigned long start = millis();
@@ -49,10 +90,8 @@ void setup() {
   String manager = connection.url;
   bool requested = setupButtonHeld();
   if (requested || !validWifiFields(ssid.c_str(), password.c_str(), manager.c_str())) {
-    page = (uint8_t*)ps_malloc(W*H/2);
-    strip = (uint8_t*)ps_malloc(W*stripHeight/2);
-    if (!page || !strip) retry("Cannot allocate setup display.");
-    epd_init();
+    if (!initUpdaterDisplay()) retry("Cannot allocate setup display.");
+    lastUpdaterNotice = 0;
     SetupResult result = runLilyGoSetup(prefs, "", nullptr, nullptr);
     memset(page, 255, W*H/2);
     if (result != SetupResult::Saved) {
@@ -71,6 +110,7 @@ void setup() {
         esp_sleep_enable_timer_wakeup(30ULL * 1000000);
       esp_deep_sleep_start();
     }
+    showUpdaterStatus("Settings saved. Restarting.");
     ESP.restart();
   }
   prefs.end();
@@ -86,7 +126,11 @@ void setup() {
   HTTPClient request;
   if (!request.begin(client, manager + "/api/deployment")) retry("Cannot open deployment request.");
   int status = request.GET();
-  if (status != HTTP_CODE_OK) { request.end(); retry("No deployment available; retrying."); }
+  if (status != HTTP_CODE_OK) {
+    Serial.printf("Deployment request failed (HTTP status %d)\n", status);
+    request.end();
+    retry("Deployment request failed; retrying.", status);
+  }
   DynamicJsonDocument deployment(8192);
   DeserializationError error = deserializeJson(deployment, request.getStream());
   request.end();
@@ -117,7 +161,7 @@ void setup() {
     Serial.println("Update installed; restarting.");
     ESP.restart();
   }
-  Serial.printf("Update failed (%d): %s\n", httpUpdate.getLastError(), httpUpdate.getLastErrorString().c_str());
+  Serial.printf("Update failed (code %d)\n", httpUpdate.getLastError());
   retry("Retrying update.");
 }
 

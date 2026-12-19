@@ -33,3 +33,8 @@ test-wifi-setup:
 	mkdir -p build/tests
 	$(CXX) -std=c++11 -Wall -Wextra -Werror libraries/LilyGoSetup/tests/setup_config_test.cpp -o build/tests/wifi-setup-test
 	./build/tests/wifi-setup-test
+
+
+.PHONY: test-updater-flow
+test-updater-flow:
+	python libraries/LilyGoSetup/tests/updater_flow_test.py

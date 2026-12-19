@@ -64,3 +64,6 @@ make Dashboard ARDUINO_CLI=arduino-cli ARDUINO_CONFIG_DIR=C:/tools/arduino-confi
 Run `make test-dashboard-config` to compile and run the host C++ validation test. A C++11 compiler is required.
 
 Run `make test-wifi-setup` to test connection validation and credential compatibility with a host C++11 compiler.
+
+
+Run `make test-updater-flow` to check updater screen transitions and HTTP diagnostics with a host C++ compiler and Python.
