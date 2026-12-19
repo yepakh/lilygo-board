@@ -2,6 +2,7 @@
 
 #include <ctype.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <string.h>
 
 // The updater uses WiFiClient, so accept HTTP service origins only.
@@ -28,11 +29,55 @@ inline bool validWifiFields(const char* ssid, const char* password, const char* 
   return ssid && *ssid && strlen(ssid) <= 32 && password && strlen(password) <= 63 && url && (validServiceUrl(url) || (!requireUrl && !*url));
 }
 
-// Preserve the legacy dashboard ssid/pass keys and blank-password behavior.
-template <typename Store>
-bool saveConnection(Store& store, const char* ssid, const char* password, const char* url, bool sameSsid, bool requireUrl = true) {
+// Store the connection as one NVS value so a failed write cannot mix credentials.
+struct ConnectionSettings {
+  uint32_t version;
+  char ssid[33];
+  char password[64];
+  char url[161];
+  char reserved[2];
+};
+
+constexpr uint32_t connectionVersion = 0x4C475731UL;
+
+inline bool copyConnectionField(char* out, size_t capacity, const char* value) {
+  if (!value || strlen(value) >= capacity) return false;
+  strcpy(out, value);
+  return true;
+}
+
+inline bool validConnectionRecord(const ConnectionSettings& value) {
+  return value.version == connectionVersion
+    && memchr(value.ssid, 0, sizeof value.ssid)
+    && memchr(value.password, 0, sizeof value.password)
+    && memchr(value.url, 0, sizeof value.url);
+}
+
+inline bool makeConnection(ConnectionSettings& next, const ConnectionSettings& previous,
+                           const char* ssid, const char* password, const char* url, bool requireUrl) {
   if (!validWifiFields(ssid, password, url, requireUrl)) return false;
-  if (!store.writeAndVerify("serviceurl", url)) return false;
-  if ((*password || !sameSsid) && !store.writeAndVerify("pass", password)) return false;
-  return store.writeAndVerify("ssid", ssid);
+  ConnectionSettings value{};
+  value.version = connectionVersion;
+  const char* selectedPassword = !*password && !strcmp(ssid, previous.ssid) ? previous.password : password;
+  if (!copyConnectionField(value.ssid, sizeof value.ssid, ssid)
+      || !copyConnectionField(value.password, sizeof value.password, selectedPassword)
+      || !copyConnectionField(value.url, sizeof value.url, url)) return false;
+  next = value;
+  return true;
+}
+
+
+// The active slot changes only after both values have been written and verified.
+template <typename Store>
+bool stageSetup(Store& store, const ConnectionSettings& connection, const char* dashboard) {
+  unsigned char target = store.activeSlot() == 0 ? 1 : 0;
+  if (!store.writeConnection(target, connection) || !store.connectionMatches(target, connection)) return false;
+  if (!store.writeDashboard(target, dashboard) || !store.dashboardMatches(target, dashboard)) return false;
+  return store.activate(target);
+}
+
+
+enum class SetupWakeSource { Button, Timer };
+inline SetupWakeSource setupWakeSource(bool buttonReleased) {
+  return buttonReleased ? SetupWakeSource::Button : SetupWakeSource::Timer;
 }

@@ -18,6 +18,7 @@ RTC_DATA_ATTR int lastChannel = 0;
 RTC_DATA_ATTR time_t forecastAt = 0;
 RTC_DATA_ATTR int degrees, rain, weatherCode;
 Preferences prefs;
+ConnectionSettings connection{};
 DynamicJsonDocument dashboardSettings(3072);
 
 struct DashboardSettingsStore {
@@ -37,7 +38,8 @@ struct DashboardSettingsStore {
 
 void loadDashboardSettings() {
   DashboardSettingsStore store;
-  String record = prefs.getString(store.key(store.activeSlot()), "");
+  String record = readSetupDashboard(prefs);
+  if (!record.length()) record = prefs.getString(store.key(store.activeSlot()), "");
   dashboardSettings.clear();
   if (record.length() && deserializeJson(dashboardSettings, record)) dashboardSettings.clear();
 }
@@ -274,7 +276,7 @@ void sleepUntilButton(bool acceptPresses) {
   esp_deep_sleep_start();
 }
 
-bool saveDashboardSetup(WebServer& server) {
+bool prepareDashboardSetup(WebServer& server, String& record) {
   for (auto k : {"a","b","lat","lon"}) if (!server.arg(k).length()) return false;
   DynamicJsonDocument updated(3072);
   updated["app"] = "dashboard";
@@ -288,17 +290,13 @@ bool saveDashboardSetup(WebServer& server) {
     updated[names[i]] = input[i];
   }
   if (!validDashboardSetup(values)) return false;
-  String record;
-  if (updated.overflowed() || !serializeJson(updated, record)) return false;
-  DashboardSettingsStore store;
-  if (!stageDashboardSettings(store, record.c_str())) return false;
-  loadDashboardSettings();
-  return true;
+  record = "";
+  return !updated.overflowed() && serializeJson(updated, record);
 }
 
 bool setupReleased = false, setupPressed = false;
 bool dashboardSetupExit() {
-  if (!prefs.getString("ssid").length()) return false;
+  if (!connection.ssid[0]) return false;
   bool pressed = !digitalRead(0) || !digitalRead(BUTTON_1);
   if (!pressed) {
     if (setupReleased && setupPressed) return true;
@@ -321,7 +319,7 @@ Weather longitude<input name=lon type=number step=any required min=-180 max=180 
     String fallback = !strcmp(k,"lat") ? "51.05" : !strcmp(k,"lon") ? "13.74" : "";
     fields.replace("@"+String(k)+"@", setupHtmlValue(dashboardSetting(k,fallback)));
   }
-  SetupResult result = runLilyGoSetup(prefs, fields, saveDashboardSetup, dashboardSetupExit, false);
+  SetupResult result = runLilyGoSetup(prefs, fields, prepareDashboardSetup, dashboardSetupExit, false);
   if (result == SetupResult::Saved || result == SetupResult::Exit) ESP.restart();
   // Remove expired credentials from the persistent e-paper image.
   memset(page,255,W*H/2);
@@ -350,8 +348,7 @@ void applyManagerConfig() {
     incoming.end();
     return;
   }
-  DashboardSettingsStore store;
-  if (stageDashboardSettings(store, config.c_str())) {
+  if (saveSetup(prefs, readConnection(prefs), config.c_str())) {
     loadDashboardSettings();
     forecastAt = 0;
     incoming.remove("config");
@@ -381,6 +378,7 @@ void setup() {
     prefs.putString("pb","4");
     prefs.putBool("stops2026",true);
   }
+  connection = readConnection(prefs);
   loadDashboardSettings();
   applyManagerConfig();
   page = (uint8_t*)ps_malloc(W*H/2);
@@ -389,7 +387,7 @@ void setup() {
   memset(page,255,W*H/2);
   epd_init();
   pinMode(0,INPUT_PULLUP);
-  if (setupHeld || !prefs.getString("ssid").length()) configureBoard();
+  if (setupHeld || !connection.ssid[0]) configureBoard();
   switchRequested = (wakePins & (1ULL<<BUTTON_1)) || !digitalRead(BUTTON_1);
   refreshRequested = wakePins & 1ULL;
   attachInterrupt(BUTTON_1,switchPressed,FALLING);
@@ -419,7 +417,7 @@ void setup() {
     unsigned long wifiStart = millis();
     WiFi.mode(WIFI_STA);
     // A channel hint changes scan order without pinning a specific router.
-    WiFi.begin(prefs.getString("ssid").c_str(),prefs.getString("pass").c_str(),lastChannel);
+    WiFi.begin(connection.ssid,connection.password,lastChannel);
     unsigned long start = millis();
     while (WiFi.status()!=WL_CONNECTED && millis()-start<12000 && !switchRequested) delay(50);
     bool connected = WiFi.status()==WL_CONNECTED;

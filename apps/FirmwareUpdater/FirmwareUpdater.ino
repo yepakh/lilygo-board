@@ -4,6 +4,7 @@
 #include <ArduinoJson.h>
 #include <Preferences.h>
 #include <esp_sleep.h>
+#include <driver/rtc_io.h>
 #include <LilyGoSetup.h>
 
 void retry(const char* message) {
@@ -36,14 +37,16 @@ bool setupButtonHeld() {
 void setup() {
   Serial.begin(115200);
   delay(1000);
+  rtc_gpio_deinit(GPIO_NUM_21);
   pinMode(setupButton, INPUT_PULLUP);
   pinMode(0, INPUT_PULLUP);
   WiFi.persistent(false);
   Preferences prefs;
   if (!prefs.begin("dashboard", false)) retry("Cannot open connection storage.");
-  String ssid = prefs.getString("ssid");
-  String password = prefs.getString("pass");
-  String manager = serviceUrl(prefs);
+  ConnectionSettings connection = readConnection(prefs);
+  String ssid = connection.ssid;
+  String password = connection.password;
+  String manager = connection.url;
   bool requested = setupButtonHeld();
   if (requested || !validWifiFields(ssid.c_str(), password.c_str(), manager.c_str())) {
     page = (uint8_t*)ps_malloc(W*H/2);
@@ -62,8 +65,10 @@ void setup() {
       // Avoid repeatedly reopening an unconfigured access point after timeout.
       unsigned long releasedAt = millis();
       while (!digitalRead(setupButton) && millis() - releasedAt < 500) delay(10);
-      if (digitalRead(setupButton))
+      if (setupWakeSource(digitalRead(setupButton)) == SetupWakeSource::Button)
         esp_sleep_enable_ext1_wakeup(1ULL << setupButton, ESP_EXT1_WAKEUP_ANY_LOW);
+      else
+        esp_sleep_enable_timer_wakeup(30ULL * 1000000);
       esp_deep_sleep_start();
     }
     ESP.restart();

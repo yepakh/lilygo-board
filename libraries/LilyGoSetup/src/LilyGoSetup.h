@@ -25,17 +25,58 @@ inline String setupHtmlValue(String value) {
   return value;
 }
 
-inline String serviceUrl(Preferences& prefs) {
-  return prefs.getString("serviceurl", LILYGO_DEFAULT_SERVICE_URL);
-}
-
-struct SetupConnectionStore {
+struct SetupStore {
   Preferences& prefs;
-  bool writeAndVerify(const char* key, const char* value) {
-    prefs.putString(key, value);
-    return prefs.isKey(key) && prefs.getString(key) == value;
+  bool exists() { return prefs.isKey("setupsel"); }
+  unsigned char activeSlot() { return prefs.getUChar("setupsel", 0) == 1 ? 1 : 0; }
+  const char* connectionKey(unsigned char slot) { return slot ? "setupc1" : "setupc0"; }
+  const char* dashboardKey(unsigned char slot) { return slot ? "setupd1" : "setupd0"; }
+  bool writeConnection(unsigned char slot, const ConnectionSettings& value) {
+    return prefs.putBytes(connectionKey(slot), &value, sizeof value) == sizeof value;
+  }
+  bool connectionMatches(unsigned char slot, const ConnectionSettings& value) {
+    ConnectionSettings check{};
+    return prefs.getBytes(connectionKey(slot), &check, sizeof check) == sizeof check
+      && !memcmp(&value, &check, sizeof value);
+  }
+  bool writeDashboard(unsigned char slot, const char* value) {
+    prefs.putString(dashboardKey(slot), value);
+    return prefs.isKey(dashboardKey(slot));
+  }
+  bool dashboardMatches(unsigned char slot, const char* value) {
+    return prefs.getString(dashboardKey(slot)) == value;
+  }
+  bool activate(unsigned char slot) {
+    return prefs.putUChar("setupsel", slot) == sizeof(unsigned char)
+      && prefs.getUChar("setupsel", 2) == slot;
   }
 };
+
+inline ConnectionSettings readConnection(Preferences& prefs) {
+  SetupStore store{prefs};
+  ConnectionSettings value{};
+  if (store.exists() && prefs.getBytesLength(store.connectionKey(store.activeSlot())) == sizeof value
+      && prefs.getBytes(store.connectionKey(store.activeSlot()), &value, sizeof value) == sizeof value
+      && validConnectionRecord(value)) return value;
+
+  // Read the original Dashboard keys until the first shared setup save.
+  value = ConnectionSettings{};
+  value.version = connectionVersion;
+  copyConnectionField(value.ssid, sizeof value.ssid, prefs.getString("ssid").c_str());
+  copyConnectionField(value.password, sizeof value.password, prefs.getString("pass").c_str());
+  copyConnectionField(value.url, sizeof value.url, prefs.getString("serviceurl", LILYGO_DEFAULT_SERVICE_URL).c_str());
+  return value;
+}
+
+inline String readSetupDashboard(Preferences& prefs) {
+  SetupStore store{prefs};
+  return store.exists() ? prefs.getString(store.dashboardKey(store.activeSlot())) : "";
+}
+
+inline bool saveSetup(Preferences& prefs, const ConnectionSettings& connection, const char* dashboard) {
+  SetupStore store{prefs};
+  return stageSetup(store, connection, dashboard);
+}
 
 static int setupQrCenter;
 inline void drawSetupCode(esp_qrcode_handle_t code) {
@@ -80,8 +121,10 @@ inline bool showSetupScreen() {
 // The exit callback is polled only after the setup button has been released.
 enum class SetupResult { Saved, Exit, Timeout, Failed };
 inline SetupResult runLilyGoSetup(Preferences& prefs, const String& extraFields,
-                                  bool (*saveExtra)(WebServer&), bool (*exitRequested)(), bool requireUrl = true) {
+                                  bool (*prepareExtra)(WebServer&, String&), bool (*exitRequested)(), bool requireUrl = true) {
   if (!showSetupScreen()) { WiFi.mode(WIFI_OFF); return SetupResult::Failed; }
+  ConnectionSettings current = readConnection(prefs);
+  String dashboard = readSetupDashboard(prefs);
   WebServer server(80);
   unsigned long lastActivity = millis();
   bool saved = false;
@@ -96,8 +139,8 @@ Firmware manager URL (HTTP)<input name=url type=url @required@ maxlength=160 val
 @extra@
 <button>Save and restart</button></form>)HTML";
     html.replace("@required@", requireUrl ? "required" : "");
-    html.replace("@ssid@", setupHtmlValue(prefs.getString("ssid")));
-    html.replace("@url@", setupHtmlValue(serviceUrl(prefs)));
+    html.replace("@ssid@", setupHtmlValue(current.ssid));
+    html.replace("@url@", setupHtmlValue(current.url));
     html.replace("@extra@", extraFields);
     server.send(200, "text/html", html);
   });
@@ -107,11 +150,13 @@ Firmware manager URL (HTTP)<input name=url type=url @required@ maxlength=160 val
     if (!validWifiFields(ssid.c_str(), pass.c_str(), url.c_str(), requireUrl)) {
       server.send(400, "text/plain", "Invalid Wi-Fi name or HTTP service URL"); return;
     }
-    if (saveExtra && !saveExtra(server)) {
-      server.send(400, "text/plain", "Invalid or unsaved application settings"); return;
+    String nextDashboard = dashboard;
+    if (prepareExtra && !prepareExtra(server, nextDashboard)) {
+      server.send(400, "text/plain", "Invalid application settings"); return;
     }
-    SetupConnectionStore store{prefs};
-    if (!saveConnection(store, ssid.c_str(), pass.c_str(), url.c_str(), ssid == prefs.getString("ssid"), requireUrl)) {
+    ConnectionSettings next{};
+    if (!makeConnection(next, current, ssid.c_str(), pass.c_str(), url.c_str(), requireUrl)
+        || !saveSetup(prefs, next, nextDashboard.c_str())) {
       server.send(500, "text/plain", "Could not save connection settings"); return;
     }
     server.send(200, "text/plain", "Saved. The board will restart.");
