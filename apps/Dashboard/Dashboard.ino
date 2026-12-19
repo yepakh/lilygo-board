@@ -221,21 +221,42 @@ void sleepTouch() {
   Wire.end();
 }
 
-void sleepUntilButton() {
-  prefs.end();
-  sleepTouch();
-  unsigned long releaseStart = millis();
-  while ((!digitalRead(0) || !digitalRead(BUTTON_1)) && millis()-releaseStart < 500) delay(10);
-  // R8 and R46 on T5 S3 v2.3/v2.4 pull both inputs high. EXT1 works
-  // without keeping RTC peripherals powered for internal pull-ups.
-  uint64_t pins = 0;
-  for (auto pin : {GPIO_NUM_21, GPIO_NUM_0}) {
-    if (digitalRead(pin)) pins |= 1ULL << pin;
+volatile bool switchRequested = false;
+volatile bool refreshRequested = false;
+void IRAM_ATTR switchPressed() { switchRequested = true; }
+void IRAM_ATTR refreshPressed() { refreshRequested = true; }
+
+// Returns only when a new press cancels normal dashboard shutdown.
+void sleepUntilButton(bool acceptPresses) {
+  uint64_t pins = (1ULL << BUTTON_1) | 1ULL;
+  if (acceptPresses) {
+    // GPIO0 is a display strobe. Listen only after showPage restores input mode.
+    // Keep the station interrupt active throughout shutdown.
+    attachInterrupt(0,refreshPressed,FALLING);
+    if (!digitalRead(0)) refreshRequested = true;
+    if (!digitalRead(BUTTON_1)) switchRequested = true;
+  } else {
+    // Setup timeout, allocation failure, or a button already held for five
+    // seconds. Avoid a wake loop on a key that never returns high.
+    unsigned long start = millis();
+    while ((!digitalRead(0) || !digitalRead(BUTTON_1)) && millis()-start < 500) delay(10);
+    if (!digitalRead(0)) pins &= ~1ULL;
+    if (!digitalRead(BUTTON_1)) pins &= ~(1ULL << BUTTON_1);
   }
-  // Exclude any stuck-low key to avoid an immediate wake loop. RST always works.
+  sleepTouch();
+  // R8 and R46 on T5 S3 v2.3/v2.4 pull both inputs high.
   if (pins) esp_sleep_enable_ext1_wakeup(pins, ESP_EXT1_WAKEUP_ANY_LOW);
   Serial.printf("Awake %lu ms, wake mask %llx\n", millis(), (unsigned long long)pins);
   Serial.flush();
+  if (acceptPresses) {
+    detachInterrupt(0);
+    if (!digitalRead(0)) refreshRequested = true;
+    if (!digitalRead(BUTTON_1)) switchRequested = true;
+    if (switchRequested || refreshRequested) {
+      esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_EXT1);
+      return;
+    }
+  }
   esp_deep_sleep_start();
 }
 
@@ -318,12 +339,8 @@ Weather longitude<input name=lon type=number step=any required min=-180 max=180 
   label(W/2,240,"Setup timed out",100,1);
   label(W/2,320,"Hold the station button for setup",78,1);
   showPage();
-  sleepUntilButton();
+  sleepUntilButton(false);
 }
-
-// Only the dedicated station button can interrupt a display update.
-volatile bool switchRequested = false;
-void IRAM_ATTR switchPressed() { switchRequested = true; }
 
 void setup() {
   const uint64_t wakePins = esp_sleep_get_ext1_wakeup_status();
@@ -346,24 +363,24 @@ void setup() {
   }
   page = (uint8_t*)ps_malloc(W*H/2);
   strip = (uint8_t*)ps_malloc(W*stripHeight/2);
-  if (!page || !strip) sleepUntilButton();
+  if (!page || !strip) sleepUntilButton(false);
   memset(page,255,W*H/2);
   epd_init();
   pinMode(0,INPUT_PULLUP);
   if (setupHeld || !prefs.getString("ssid").length()) configureBoard();
   switchRequested = (wakePins & (1ULL<<BUTTON_1)) || !digitalRead(BUTTON_1);
-  bool refreshRequested = wakePins & 1ULL;
+  refreshRequested = wakePins & 1ULL;
   attachInterrupt(BUTTON_1,switchPressed,FALLING);
   ids[0]=prefs.getString("a"); ids[1]=prefs.getString("b");
   platforms[0]=prefs.getString("pa"); platforms[1]=prefs.getString("pb");
-  do {
+  for (;;) {
     bool change = switchRequested;
     bool manual = change || refreshRequested;
     if (manual) {
       unsigned long pressed = millis();
       while (!digitalRead(BUTTON_1) || !digitalRead(0)) {
         if (!digitalRead(BUTTON_1) && millis()-pressed >= 2000) configureBoard();
-        if (millis()-pressed >= 5000) sleepUntilButton();
+        if (millis()-pressed >= 5000) sleepUntilButton(false);
         delay(10);
       }
       delay(40);
@@ -400,10 +417,8 @@ void setup() {
     if (!switchRequested) {
       memset(page,255,W*H/2);
       render(battery);
-      Serial.printf("Rendered stop %d, %d buses\n", stop+1, countBus);
+      sleepUntilButton(true);
     }
-  } while (switchRequested);
-  detachInterrupt(BUTTON_1);
-  sleepUntilButton();
+  }
 }
 void loop() { delay(1000); }
