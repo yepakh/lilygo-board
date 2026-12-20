@@ -6,11 +6,14 @@
 #include <driver/rtc_io.h>
 #include <esp_sleep.h>
 #include <time.h>
+#include <esp_adc_cal.h>
+#include <string.h>
 #include <LilyGoSetup.h>
 #include "LilyGoDisplay.h"
 #include "bus_config.h"
 #include "bus_response.h"
 #include "bus_sleep.h"
+#include "bus_display.h"
 #include "roots.h"
 
 constexpr int stationButton = 21;
@@ -68,7 +71,8 @@ void showPage() {
 
 BusRow rows[maxBusDepartures]{};
 int rowCount = 0;
-char stationName[29]{};
+char stationTitle[128]{};
+int adcVref = 1100;
 class LimitedReader {
  public:
   explicit LimitedReader(Stream& input) : input(input), remaining(maxResponseBytes), started(millis()) {
@@ -97,7 +101,7 @@ class LimitedReader {
   unsigned long started;
 };
 
-bool fetchDepartures(int stop) {
+bool fetchPage(int stop, time_t requestTime, time_t& lastTime) {
   WiFiClientSecure tls;
   tls.setCACert(roots);
   tls.setHandshakeTimeout(8);
@@ -105,8 +109,11 @@ bool fetchDepartures(int stop) {
   http.useHTTP10(true);
   http.setConnectTimeout(8000);
   http.setTimeout(8000);
+  tm local{};
+  char when[32] = "";
+  if (!localtime_r(&requestTime, &local) || !strftime(when, sizeof when, "%FT%T", &local)) return false;
   String url = String("https://webapi.vvo-online.de/dm?stopid=") + settings.id[stop]
-    + "&format=json&limit=40";
+    + "&format=json&limit=8&time=" + when;
   if (!http.begin(tls, url)) return false;
   int code = http.GET();
   if (code != HTTP_CODE_OK || http.getSize() > static_cast<int>(maxResponseBytes)) {
@@ -115,6 +122,7 @@ bool fetchDepartures(int stop) {
   }
   StaticJsonDocument<768> filter;
   filter["Name"] = true;
+  filter["Place"] = true;
   filter["Status"]["Code"] = true;
   JsonObject row = filter["Departures"].createNestedObject();
   for (const char* key : {"LineName", "Direction", "State", "ScheduledTime", "RealTime"}) row[key] = true;
@@ -124,60 +132,49 @@ bool fetchDepartures(int stop) {
   DeserializationError error = deserializeJson(data, reader, DeserializationOption::Filter(filter));
   http.end();
   if (error) return false;
-  return parseBusDepartures(data, settings.platform[stop], time(nullptr), stationName, rows, rowCount);
+  BusRow batch[maxBusDepartures]{};
+  int count = 0;
+  if (!parseBusDepartures(data, settings.platform[stop], time(nullptr), stationTitle, batch, count, &lastTime)) return false;
+  for (int i = 0; i < count && rowCount < maxBusDepartures; ++i) rows[rowCount++] = batch[i];
+  return true;
 }
 
-void fitBusLabel(int x, int y, const char* text, int scale, int maxWidth) {
-  char clipped[29];
-  copyBusLabel(clipped, sizeof clipped, text);
-  while (*clipped) {
-    memset(strip, 255, W * stripHeight / 2);
-    int32_t pen = 5, base = baseline;
-    writeln(&FiraSans, clipped, &pen, &base, strip);
-    if ((pen + 10) * scale / 100 <= maxWidth) break;
-    size_t n = strlen(clipped) - 1;
-    while (n && (static_cast<unsigned char>(clipped[n]) & 0xC0) == 0x80) --n;
-    clipped[n] = 0;
+bool fetchDepartures(int stop) {
+  time_t requested = time(nullptr);
+  for (int pageIndex = 0; pageIndex < 4 && rowCount < maxBusDepartures; ++pageIndex) {
+    time_t lastTime = 0;
+    if (!fetchPage(stop, requested, lastTime)) return pageIndex != 0;
+    if (!lastTime || lastTime < requested) break;
+    requested = lastTime + 60;
   }
-  label(x, y, clipped, scale);
+  return true;
 }
 
-void renderBoard(int stop, const char* status) {
+void calibrateBattery() {
+  esp_adc_cal_characteristics_t characteristics;
+  esp_adc_cal_value_t type = esp_adc_cal_characterize(ADC_UNIT_2, ADC_ATTEN_DB_12,
+      ADC_WIDTH_BIT_12, 1100, &characteristics);
+  if (type == ESP_ADC_CAL_VAL_EFUSE_VREF) adcVref = characteristics.vref;
+}
+
+void renderBoard(bool available) {
   memset(page, 255, W * H / 2);
-  label(margin, 46, "Departures", 85);
-  label(rightEdge, 46, stop ? "Stop 2 of 2" : "Stop 1 of 2", 72, 2);
-  epd_fill_rect(margin, 70, W - 2*margin, 2, 0, page);
-  fitBusLabel(margin, 137, stationName[0] ? stationName : (stop ? "Stop 2" : "Stop 1"), 110, W-2*margin);
-  if (status) label(margin, 230, status, 90);
-  for (int i = 0; i < rowCount; ++i) {
-    int y = 192 + i * 52;
-    if (i % 2 == 0) epd_fill_rect(margin-8, y-39, W-2*margin+16, 50, 0xDD, page);
-    fitBusLabel(margin, y, rows[i].line, 96, 100);
-    fitBusLabel(142, y, rows[i].direction, 94, 585);
-    char clock[8] = "--:--";
-    tm local{};
-    if (localtime_r(&rows[i].scheduled, &local)) strftime(clock, sizeof clock, "%H:%M", &local);
-    int delta = rows[i].actual ? int((rows[i].actual - rows[i].scheduled) / 60) : 0;
-    if (delta && delta >= -99 && delta <= 99) {
-      char delayText[8];
-      snprintf(delayText, sizeof delayText, "%+d", delta);
-      label(rightEdge-100, y, delayText, 65, 2);
-    }
-    label(rightEdge, y, clock, 100, 2);
+  if (!available) {
+    int32_t x = 10, y = 40;
+    write_string(&FiraSans, "Failed to get station info", &x, &y, page);
+  } else {
+    float voltage = (analogRead(BATT_PIN) / 4095.0f) * 2.0f * 3.3f * (adcVref / 1000.0f);
+    int percent = constrain(int((voltage - 3.5f) * 100 / (4.35f - 3.5f)), 0, 100);
+    char battery[16];
+    snprintf(battery, sizeof battery, "%d%%", percent);
+    auto draw = [](int32_t x, int32_t y, const char* text) {
+      // The font driver expects complete UTF-8 sequences.
+      char safe[256];
+      copyBusLabel(safe, sizeof safe, text);
+      write_string(&FiraSans, safe, &x, &y, page);
+    };
+    drawOriginalBusBoard(draw, stationTitle, rows, rowCount, time(nullptr), battery, FiraSans.advance_y);
   }
-  epd_fill_rect(margin, H-71, W-2*margin, 2, 0, page);
-  time_t now = time(nullptr);
-  tm local{};
-  char clock[16] = "--:--";
-  if (now > 1700000000 && localtime_r(&now, &local)) strftime(clock, sizeof clock, "%H:%M", &local);
-  label(margin, H-26, clock, 72);
-  int mv = 0;
-  for (int i = 0; i < 16; ++i) mv += analogReadMilliVolts(BATT_PIN);
-  mv /= 8;
-  char battery[16] = "Battery --";
-  if (mv >= 2800) snprintf(battery, sizeof battery, "Battery %d%%", constrain((mv-3300)/9, 0, 100));
-  label(W/2, H-26, battery, 72, 1);
-  label(rightEdge, H-26, rowCount ? "Live departures" : "No live data", 72, 2);
   showPage();
 }
 
@@ -221,12 +218,12 @@ void setup() {
   }
 
   page = static_cast<uint8_t*>(ps_malloc(W * H / 2));
-  strip = static_cast<uint8_t*>(ps_malloc(W * stripHeight / 2));
-  if (!page || !strip) {
-    free(page); free(strip);
+  if (!page) {
+    free(page);
     sleepBoard();
   }
   epd_init();
+  calibrateBattery();
   pinMode(refreshButton, INPUT_PULLUP);
 
   Preferences shared;
@@ -254,7 +251,7 @@ void setup() {
     }
   }
   WiFi.mode(WIFI_OFF);
-  renderBoard(mode, status);
+  renderBoard(status == nullptr || !strcmp(status, "No upcoming departures"));
   sleepBoard();
 }
 

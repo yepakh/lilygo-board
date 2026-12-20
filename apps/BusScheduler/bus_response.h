@@ -5,8 +5,8 @@
 
 constexpr int maxBusDepartures = 6;
 struct BusRow {
-  char line[13];
-  char direction[29];
+  char line[32];
+  char direction[128];
   time_t scheduled;
   time_t actual;
 };
@@ -41,28 +41,31 @@ inline void copyBusLabel(char* target, size_t capacity, const char* source) {
 
 // Only accept complete responses. The caller owns the fixed-size output buffers.
 inline bool parseBusDepartures(JsonDocument& data, const char* platform, time_t now,
-                               char (&station)[29], BusRow (&rows)[maxBusDepartures], int& count) {
+                               char (&title)[128], BusRow (&rows)[maxBusDepartures], int& count, time_t* lastTime = nullptr) {
   if (data["Status"]["Code"] != "Ok" || !data["Name"].is<const char*>()
       || !data["Departures"].is<JsonArray>()) return false;
-  copyBusLabel(station, sizeof station, data["Name"].as<const char*>());
+  char name[128], place[128], combined[260];
+  copyBusLabel(name, sizeof name, data["Name"].as<const char*>());
+  copyBusLabel(place, sizeof place, data["Place"].as<const char*>());
+  snprintf(combined, sizeof combined, "%s - %s", place, name);
+  copyBusLabel(title, sizeof title, combined);
+  if (lastTime) *lastTime = 0;
   count = 0;
   for (JsonObject item : data["Departures"].as<JsonArray>()) {
-    if (item["State"] == "Cancelled"
-        || !busPlatformMatches(platform, item["Platform"]["Name"].as<const char*>())) continue;
     int64_t planned = busTimestamp(item["ScheduledTime"].as<const char*>());
+    if (lastTime && planned > *lastTime) *lastTime = static_cast<time_t>(planned);
+    if (!busPlatformMatches(platform, item["Platform"]["Name"].as<const char*>())) continue;
     int64_t real = busTimestamp(item["RealTime"].as<const char*>());
     int64_t due = real ? real : planned;
     if (!planned || due < now || !item["LineName"].is<const char*>()
         || !item["Direction"].is<const char*>()) continue;
-    int pos = 0;
-    while (pos < count && (rows[pos].actual ? rows[pos].actual : rows[pos].scheduled) <= due) ++pos;
-    if (pos == maxBusDepartures) continue;
-    for (int j = count < maxBusDepartures ? count : maxBusDepartures - 1; j > pos; --j) rows[j] = rows[j-1];
+    if (count >= maxBusDepartures) continue;
+    int pos = count;
     copyBusLabel(rows[pos].line, sizeof rows[pos].line, item["LineName"].as<const char*>());
     copyBusLabel(rows[pos].direction, sizeof rows[pos].direction, item["Direction"].as<const char*>());
     rows[pos].scheduled = static_cast<time_t>(planned);
     rows[pos].actual = static_cast<time_t>(real);
-    if (count < maxBusDepartures) ++count;
+    ++count;
   }
   return true;
 }
