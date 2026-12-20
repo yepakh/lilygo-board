@@ -60,7 +60,7 @@ until an entry is explicitly applied.
 
 ## Upload a manifest
 
-Run `python service/upload_manifest.py apps/Dashboard/firmware.json --server http://localhost:8081` after building the application. Each JSON manifest contains `name`, `binary`, `config_template` and `preview` paths relative to the manifest. Preview images are PNG files up to 1 MiB. The BusScheduler preview is illustrative because the simulator currently supports only Dashboard. Dashboard reads latitude, longitude, and both stop IDs and platforms from the manager configuration once at startup. Wi-Fi credentials remain in the board setup. BusScheduler does not yet read manager configuration and requires build-time Wi-Fi and stop settings in its private `secrets.h`.
+Run `python service/upload_manifest.py apps/Dashboard/firmware.json --server http://localhost:8081` after building the application. Each JSON manifest contains `name`, `binary`, `config_template` and `preview` paths relative to the manifest. Preview images are PNG files up to 1 MiB. The BusScheduler preview is illustrative because the simulator currently supports only Dashboard. Dashboard reads latitude, longitude, and both stop IDs and platforms from the manager configuration once at startup. Wi-Fi credentials remain in the board setup. BusScheduler reads both stop IDs and optional platforms from manager configuration and uses the board Wi-Fi saved by the updater. Replacing the image of the currently active firmware automatically activates the new image with its previous configuration. Use a unique manifest name to upload without changing the active deployment.
 
 ## Frontend
 
