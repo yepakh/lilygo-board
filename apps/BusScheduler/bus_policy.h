@@ -81,3 +81,15 @@ inline void copyBusLabel(char* target, size_t capacity, const char* source) {
   }
   target[written] = 0;
 }
+
+// Trim complete UTF-8 characters only when a measured line exceeds the panel.
+template <typename Measure>
+void fitBusText(char* text, int maxWidth, Measure measure) {
+  while (*text) {
+    int width = measure(text);
+    if (width > 0 && width <= maxWidth) return;
+    size_t end = strlen(text) - 1;
+    while (end && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) --end;
+    text[end] = 0;
+  }
+}

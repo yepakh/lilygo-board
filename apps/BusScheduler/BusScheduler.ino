@@ -2,6 +2,7 @@
 #include <LilyGoSetup.h>
 #include <driver/rtc_io.h>
 #include "bus_storage.h"
+#include "bus_parse.h"
 #include "bus_sleep.h"
 #include "roots.h"
 #include <WiFi.h>
@@ -60,18 +61,16 @@ String safeBusText(const char* text) {
 }
 
 String safeBusLine(const char* text, int maxWidth) {
-  char safe[256];
+  char safe[260];
   copyBusLabel(safe, sizeof safe, text);
-  while (*safe) {
+  fitBusText(safe, maxWidth, [maxWidth](const char* value) {
     int32_t x = 0, y = 40, left, top, width, height;
-    get_text_bounds(&FiraSans, safe, &x, &y, &left, &top, &width, &height, nullptr);
-    if (width <= maxWidth) break;
-    size_t end = strlen(safe) - 1;
-    while (end && (static_cast<unsigned char>(safe[end]) & 0xC0) == 0x80) --end;
-    safe[end] = 0;
-  }
+    get_text_bounds(&FiraSans, value, &x, &y, &left, &top, &width, &height, nullptr);
+    return height > 0 ? int(width) : maxWidth + 1;
+  });
   return String(safe);
 }
+
 void sleepBoard() {
   pinMode(boot_pin, INPUT_PULLUP);
   unsigned long start = millis();
@@ -381,6 +380,7 @@ StationInfo parse_station_info(const String& input, const char* platform_filter,
     return StationInfo{};
   }
 
+  if (!validBusResponse(doc)) return StationInfo{};
   info.name = safeBusText(doc["Name"].as<const char*>());
   info.place = safeBusText(doc["Place"].as<const char*>());
 
@@ -389,19 +389,16 @@ StationInfo parse_station_info(const String& input, const char* platform_filter,
       break;
     }
 
-    const char* platform_name = departure["Platform"]["Name"];
     const time_t scheduled_time = convert_ms_timestamp(departure["ScheduledTime"]);
-    info.last_ts = scheduled_time;
-    if (platform_filter && platform_filter[0] != '\0' && platform_name && strcmp(platform_filter, platform_name) != 0) {
-      continue;
-    }
+    if (scheduled_time) info.last_ts = scheduled_time;
+    BusDepartureFields fields{};
+    if (!parseBusDeparture(departure, platform_filter, fields)) continue;
 
     Departure dep;
-
-    dep.platform = String(platform_name ? platform_name : "");
-    dep.line_name = safeBusText(departure["LineName"].as<const char*>());
-    dep.direction = safeBusText(departure["Direction"].as<const char*>());
-    dep.real_time = convert_ms_timestamp(departure["RealTime"]);
+    dep.platform = String(fields.platform ? fields.platform : "");
+    dep.line_name = safeBusText(fields.line);
+    dep.direction = safeBusText(fields.direction);
+    dep.real_time = static_cast<time_t>(fields.actual);
     dep.scheduled_time = scheduled_time;
     dep.state = departure["State"].as<String>();
 
@@ -423,8 +420,10 @@ String get_departures(const StationInfo& info, unsigned int start_ind, unsigned 
   unsigned int bytes_written = 0;
 
   for (int i = 0; i < info.count && i < max_count; i++) {
-    int written = snprintf(buf + bytes_written, sizeof(buf) - bytes_written, "%u) %s\n",
-                           i + start_ind, get_departure_info(info.departures[i]).c_str());
+    char line[260];
+    snprintf(line, sizeof line, "%u) %s", i + start_ind, get_departure_info(info.departures[i]).c_str());
+    String fitted = safeBusLine(line, EPD_WIDTH - 50);
+    int written = snprintf(buf + bytes_written, sizeof(buf) - bytes_written, "%s\n", fitted.c_str());
     if (written < 0 || static_cast<size_t>(written) >= sizeof(buf) - bytes_written) {
       buf[bytes_written] = 0;
       break;
@@ -454,7 +453,7 @@ String get_departure_info(const Departure& dep) {
   } else {
     snprintf(buf, sizeof(buf), "%s - %s: %s(%s)", dep.line_name.c_str(), dep.direction.c_str(), get_short_time_string(dep.scheduled_time).c_str(), diffStr.c_str());
   }
-  return safeBusLine(buf, EPD_WIDTH - 150);
+  return safeBusText(buf);
 }
 
 void log_station_info(const StationInfo& info) {
