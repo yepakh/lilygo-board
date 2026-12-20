@@ -1,7 +1,0 @@
-#define WIFI_SSID ""
-#define WIFI_PASS ""
-#define STOP_ID_1 ""
-#define PLATFORM_1 ""
-#define STOP_ID_2 ""
-#define PLATFORM_2 ""
-#define TIME_ZONE ""

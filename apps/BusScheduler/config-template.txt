@@ -1,0 +1,7 @@
+{
+  "app": "bus_scheduler",
+  "stop_1_id": "{{stop_1_id}}",
+  "stop_1_platform": "{{stop_1_platform}}",
+  "stop_2_id": "{{stop_2_id}}",
+  "stop_2_platform": "{{stop_2_platform}}"
+}

@@ -44,3 +44,13 @@ test-deployment:
 	mkdir -p build/tests
 	$(CXX) -std=c++11 -Wall -Wextra -Werror libraries/LilyGoSetup/tests/deployment_policy_test.cpp -o build/tests/deployment-policy-test
 	./build/tests/deployment-policy-test
+
+.PHONY: test-bus-scheduler
+ARDUINOJSON_DIR ?= $(HOME)/Documents/Arduino/libraries/ArduinoJson/src
+test-bus-scheduler:
+	mkdir -p build/tests
+	$(CXX) -std=c++11 -Wall -Wextra -Werror apps/BusScheduler/tests/bus_policy_test.cpp -o build/tests/bus-policy-test
+	./build/tests/bus-policy-test
+	$(CXX) -std=c++11 -Wall -Wextra -Werror -I"$(ARDUINOJSON_DIR)" apps/BusScheduler/tests/bus_json_test.cpp -o build/tests/bus-json-test
+	./build/tests/bus-json-test
+	python apps/BusScheduler/tests/manifest_test.py
