@@ -9,3 +9,6 @@
 .active-label{font-size:10px;font-weight:700;letter-spacing:.1em;text-transform:uppercase}
 .active-deployment strong{font-size:16px}
 .active-deployment small{font-size:11px;line-height:1.4;color:#52655a}
+.base-selection,.base-management{grid-column:1/-1}
+.base-selection .actions{flex-wrap:wrap}
+.base-management{margin-top:22px}

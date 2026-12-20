@@ -49,6 +49,14 @@ struct FakeLegacy {
   }
 };
 int main() {
+  char first[25], second[25];
+  const char* wideVersion = "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm";
+  splitSetupVersion(wideVersion, first, second);
+  assert(strlen(first) == 24 && strlen(second) == 23);
+  char combined[49];
+  strcpy(combined, first);
+  strcat(combined, second);
+  assert(!strcmp(combined, wideVersion));
   assert(validServiceUrl("http://manager.example:8080/"));
   assert(validServiceUrl("http://manager.example"));
   for (const char* url : {"", "https://manager.example", "http://", "http://a:0",

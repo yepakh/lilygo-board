@@ -73,7 +73,8 @@ void showUpdaterStatus(const char*, int status=0) { refreshed=true; visibleStatu
 SetupResult setupResult = SetupResult::Saved;
 bool updaterSleepMarked = false, markedBeforeSleep = false;
 void markUpdaterSleep() { updaterSleepMarked = true; }
-SetupResult runLilyGoSetup(Preferences&, const char*, void*, void*) { return setupResult; }
+const char* runningVersion = "bootstrap";
+SetupResult runLilyGoSetup(Preferences&, const char*, void*, void*, bool, const char*) { return setupResult; }
 unsigned long millis() { return clockMs; }
 int digitalRead(int) { return !(simulatePress && clockMs >= 5000 && clockMs < pressUntil); }
 void delay(int ms) { clockMs += ms; }

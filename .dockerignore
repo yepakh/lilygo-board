@@ -11,6 +11,7 @@
 !service/server.py
 !service/repository.py
 !service/configuration.py
+!service/base_firmware.py
 
 # Never send nested local configuration, keys, or databases.
 **/.env

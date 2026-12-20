@@ -1,5 +1,15 @@
 # Firmware delivery
 
+## Base firmware releases
+
+Upload the `FirmwareUpdater.ino.bin` application image through `/manage` with a unique version label. Uploading does not select it. On `/`, apply or clear the base firmware selection independently of the application deployment. Applying again creates a new selection, allowing a rejected trial to be retried. Older releases can be selected for downgrade. The board shows its running version on the QR setup screen.
+
+See [installation and recovery](../bootloader/README.md) for the required one-time USB migration and physical verification checklist.
+
+The base API provides `GET /api/base/releases`, `POST /api/base/releases` with `version` and base64 `image`, and `GET /api/base/releases/<version>/firmware.bin`. A version is immutable. An identical upload succeeds, and conflicting content returns HTTP 409. Labels contain 1–47 ASCII letters, digits, dots, underscores, plus or minus signs and begin with a letter or digit.
+
+`GET /api/base/status` returns the selection or null. `GET /api/base/selection` returns its ID, version, size, SHA-256, compatibility and chip, or HTTP 404 when cleared. `POST /api/base/selection` accepts `version` and creates a new selection even when reapplied. `DELETE /api/base/selection` clears it. These endpoints do not change application deployments.
+
 The manager stores firmware binaries, previews, descriptions and configuration templates. Its selection page is for choosing and applying firmware; `/manage` is for adding, editing and deleting entries. The API can also be used by scripts or agents.
 
 ## Run locally

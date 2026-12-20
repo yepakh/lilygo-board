@@ -9,6 +9,8 @@ import sqlite3
 import uuid
 
 from repository import StaleFirmwareError, create_deployment, save_firmware
+from base_firmware import (ReleaseConflict, init_base_tables, release_list, select_release,
+                           selection_status, upload_release)
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -104,6 +106,7 @@ def init_db(path):
                       COALESCE((SELECT MAX(image_uploaded_at) FROM deployments), 0))
                       WHERE singleton=1""")
         db.execute('CREATE UNIQUE INDEX IF NOT EXISTS firmware_unique_name ON firmware(name)')
+        init_base_tables(db)
         db.commit()
 
 
@@ -137,6 +140,18 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, page.read_bytes(), content_type)
 
         with self.db() as db:
+            if self.path == '/api/base/releases':
+                return self.reply(200, release_list(db))
+            if self.path == '/api/base/status':
+                return self.reply(200, {'selection': selection_status(db)})
+            if self.path == '/api/base/selection':
+                selection = selection_status(db)
+                return self.reply(200, selection) if selection else self.reply(404, {'error': 'No base firmware selected'})
+            match = re.fullmatch(r'/api/base/releases/([A-Za-z0-9][A-Za-z0-9._+\-]{0,46})/firmware\.bin', self.path)
+            if match:
+                row = db.execute('SELECT image FROM base_releases WHERE version=?', (match.group(1),)).fetchone()
+                return (self.reply(200, row['image'], 'application/octet-stream') if row else
+                        self.reply(404, {'error': 'Base firmware not found'}))
             if self.path == '/api/firmware':
                 rows = db.execute('SELECT id, name, template, description, default_values, last_values, revision, config_format, image_uploaded_at, (preview IS NOT NULL) AS has_preview FROM firmware ORDER BY id DESC').fetchall()
                 result = []
@@ -169,6 +184,10 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(404, {'error': 'Not found'})
 
     def do_DELETE(self):
+        if self.path == '/api/base/selection':
+            with self.db() as db:
+                db.execute('DELETE FROM base_active WHERE singleton=1')
+            return self.reply(200, {'selection': None})
         match = re.fullmatch(r'/api/firmware/([0-9]+)', self.path)
         if not match:
             return self.reply(404, {'error': 'Not found'})
@@ -200,6 +219,16 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data, dict):
                 raise ValueError('Expected an object')
             with self.db() as db:
+                if self.path == '/api/base/releases':
+                    version = upload_release(db, data)
+                    db.commit()
+                    return self.reply(201, {'version': version})
+                if self.path == '/api/base/selection':
+                    selection_id = select_release(db, data)
+                    db.commit()
+                    if selection_id is None:
+                        return self.reply(404, {'error': 'Base firmware not found'})
+                    return self.reply(201, {'id': selection_id})
                 if self.path == '/api/firmware':
                     firmware_id = save_firmware(db, data)
                     db.commit()
@@ -209,7 +238,7 @@ class Handler(BaseHTTPRequestHandler):
                     db.commit()
                     return self.reply(201, {'id': deployment_id})
             self.reply(404, {'error': 'Not found'})
-        except StaleFirmwareError as error:
+        except (StaleFirmwareError, ReleaseConflict) as error:
             self.reply(409, {'error': str(error)})
         except (ValueError, UnicodeError, binascii.Error, json.JSONDecodeError) as error:
             self.reply(400, {'error': str(error)})

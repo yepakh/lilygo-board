@@ -101,7 +101,7 @@ inline void drawSetupCode(esp_qrcode_handle_t code) {
         epd_fill_rect(setupQrCenter-half+x*scale, H/2-half+y*scale, scale, scale, 0, page);
 }
 
-inline bool showSetupScreen() {
+inline bool showSetupScreen(const char* baseVersion = nullptr) {
   WiFi.disconnect();
   WiFi.mode(WIFI_AP);
   char pass[13];
@@ -117,13 +117,20 @@ inline bool showSetupScreen() {
   if (esp_qrcode_generate(&qr, wifiCode.c_str()) != ESP_OK) return false;
   setupQrCenter = W*3/4;
   if (esp_qrcode_generate(&qr, address.c_str()) != ESP_OK) return false;
-  epd_draw_vline(W/2, 32, H-64, 0, page);
-  label(W/4,72,"1. Join Wi-Fi",100,1);
-  label(W*3/4,72,"2. Open setup",100,1);
+  epd_draw_vline(W/2, baseVersion ? 110 : 32, H - (baseVersion ? 142 : 64), 0, page);
+  label(W/4,baseVersion ? 100 : 72,"1. Join Wi-Fi",100,1);
+  label(W*3/4,baseVersion ? 100 : 72,"2. Open setup",100,1);
   label(W/4,467,"LilyGo-Setup",76,1);
   label(W/4,508,("Password: "+String(pass)).c_str(),64,1);
   label(W*3/4,467,address.c_str(),76,1);
   label(W*3/4,508,"Stay on LilyGo-Setup",64,1);
+  if (baseVersion) {
+    char first[25], second[25];
+    splitSetupVersion(baseVersion, first, second);
+    label(W/4,40,"Base firmware",42,1);
+    label(W*3/4,second[0] ? 25 : 40,first,42,1);
+    if (second[0]) label(W*3/4,50,second,42,1);
+  }
   showPage();
   return true;
 }
@@ -132,8 +139,9 @@ inline bool showSetupScreen() {
 // The exit callback is polled only after the setup button has been released.
 enum class SetupResult { Saved, Exit, Timeout, Failed };
 inline SetupResult runLilyGoSetup(Preferences& prefs, const String& extraFields,
-                                  bool (*prepareExtra)(WebServer&, String&), bool (*exitRequested)(), bool requireUrl = true) {
-  if (!showSetupScreen()) { WiFi.mode(WIFI_OFF); return SetupResult::Failed; }
+                                  bool (*prepareExtra)(WebServer&, String&), bool (*exitRequested)(),
+                                  bool requireUrl = true, const char* baseVersion = nullptr) {
+  if (!showSetupScreen(baseVersion)) { WiFi.mode(WIFI_OFF); return SetupResult::Failed; }
   ConnectionSettings current = readConnection(prefs);
   String dashboard = readSetupDashboard(prefs);
   WebServer server(80);

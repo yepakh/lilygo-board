@@ -5,6 +5,11 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "./main.jsx";
 
+vi.mock("./base-firmware.jsx", () => ({
+  BaseFirmwareSelection: () => null,
+  BaseFirmwareUpload: () => null,
+}));
+
 const entries = [
   {
     id: 1,
