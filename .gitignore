@@ -56,6 +56,9 @@ dkms.conf
 
 # secrets
 secrets.h
+.env
+.env.*
+!.env.example
 
 # build
 build/

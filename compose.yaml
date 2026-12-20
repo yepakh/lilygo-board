@@ -1,0 +1,11 @@
+name: lilygo-firmware
+services:
+  manager:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${LILYGO_BIND_IP:-127.0.0.1}:${LILYGO_PORT:-8081}:8080"
+    volumes:
+      - firmware-data:/data
+volumes:
+  firmware-data:

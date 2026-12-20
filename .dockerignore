@@ -1,0 +1,13 @@
+# Only send files needed by the Dockerfile; exclude local settings and data.
+*
+!frontend/
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/index.html
+!frontend/vite.config.js
+!frontend/src/
+!frontend/src/**
+!service/
+!service/server.py
+!service/repository.py
+!service/configuration.py
