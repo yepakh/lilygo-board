@@ -129,9 +129,10 @@ inline void renderWeather(const WeatherLocation& location, const WeatherSnapshot
 
   drawWeatherIcon(66, 130, 145, data->current.code, data->current.daylight);
   weatherTemperature(text, sizeof text, data->current.temperature, true);
-  weatherLabel(112, 145, text, 165, 160, 0, true);
+  // Keep the actual and apparent fields separated even at extreme values.
+  weatherLabel(112, 145, text, 165, 132, 0, true);
   const char* description = weatherDescription(data->current.code);
-  if (strlen(description) <= 16) weatherLabel(112, 177, description, 50, 165);
+  if (strlen(description) <= 16) weatherLabel(112, 177, description, 50, 138);
   else {
     char first[32];
     strncpy(first, description, sizeof first - 1); first[sizeof first - 1] = 0;
@@ -140,13 +141,13 @@ inline void renderWeather(const WeatherLocation& location, const WeatherSnapshot
     if (split) {
       size_t pos = size_t(split - first);
       *split = 0;
-      weatherLabel(112, 165, first, 39, 165);
-      weatherLabel(112, 187, description + pos + 1, 39, 165);
-    } else weatherLabel(112, 177, description, 43, 165);
+      weatherLabel(112, 165, first, 39, 138);
+      weatherLabel(112, 187, description + pos + 1, 39, 138);
+    } else weatherLabel(112, 177, description, 43, 138);
   }
-  weatherLabel(300, 113, "Feels like", 47, 125, 1);
+  weatherLabel(315, 113, "Feels like", 47, 104, 1);
   weatherTemperature(text, sizeof text, data->current.apparent);
-  weatherLabel(300, 157, text, 85, 125, 1);
+  weatherLabel(315, 157, text, 85, 108, 1);
   const int centers[] = {481, 658, 837};
   const char* headings[] = {"Today", "Feels like", "Rain/snow"};
   weatherPair(a, sizeof a, data->high, data->low);

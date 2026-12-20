@@ -1,12 +1,12 @@
 #include <WiFi.h>
 #include <Wire.h>
 #include <WiFiClientSecure.h>
-#include <HTTPClient.h>
 #include <Preferences.h>
 #include <driver/rtc_io.h>
 #include "weather_render.h"
 #include "weather_parse.h"
 #include "weather_config.h"
+#include "weather_flow.h"
 #include "roots.h"
 #include <LilyGoSetup.h>
 #include <LilyGoDiagnostics.h>
@@ -16,11 +16,20 @@ ConnectionSettings connection{};
 WeatherLocation location = defaultWeatherLocation();
 RTC_DATA_ATTR int64_t wakeTarget = 0;
 RTC_DATA_ATTR int wakeKind = 0;
-enum { WakeScheduled = 1, WakeRecovery = 2, WakeRelease = 3 };
+enum { WakeScheduled = 1, WakeRecovery = 2, WakeRelease = 3, WakeRefresh = 4 };
+int64_t lastMorning = -1;
+WeatherSchedule pendingSchedule{false, 0, weatherClockRetrySeconds, true};
+void sleepWeather(WeatherSchedule plan, bool displayed, bool hasCache, bool retryDisplay = false);
 
 void showPage() {
   diagnosticRecord(DiagnosticType::DisplayStart);
-  // GPIO0 is the display strobe. Never listen to it while the panel is driven.
+  // BOOT may have been pressed while networking or preparing this frame.
+  if (!weatherWaitForBoot([]() { return millis(); }, []() { return digitalRead(0) != LOW; }, []() { delay(10); })) {
+    diagnosticRecord(DiagnosticType::DisplayEnd, DiagnosticOutcome::Error, DiagnosticCode::Timeout);
+    sleepWeather(pendingSchedule, false, false, true);
+    return;
+  }
+  // GPIO0 is the display strobe. Drive it only after the key is released.
   pinMode(0, OUTPUT);
   epd_poweron();
   epd_clear();
@@ -77,17 +86,29 @@ void saveWeatherCache(const WeatherSnapshot& snapshot) {
   }
 }
 
-// ArduinoJson reads through this deadline even if a server dribbles bytes.
+// Buffered reads have a total deadline and size limit, including trickle feeds.
 struct WeatherReader {
-  WiFiClient& client;
-  unsigned long started;
+  WiFiClientSecure& client;
+  uint32_t started;
+  size_t received = 0, position = 0, length = 0;
+  uint8_t buffer[512];
+  WeatherReader(WiFiClientSecure& stream, uint32_t now) : client(stream), started(now) {}
   int read() {
-    while (millis() - started < 15000) {
-      if (client.available()) return client.read();
-      if (!client.connected()) break;
-      delay(1);
+    if (uint32_t(millis() - started) >= 15000 || received >= WeatherHeaders::maxBody) return -1;
+    if (position == length) {
+      while (uint32_t(millis() - started) < 15000) {
+        int available = client.available();
+        if (available > 0) {
+          int n = client.read(buffer, min(size_t(sizeof buffer), WeatherHeaders::maxBody - received));
+          if (n > 0) { position = 0; length = size_t(n); break; }
+        }
+        if (!client.connected()) return -1;
+        delay(1);
+      }
+      if (position == length) return -1;
     }
-    return -1;
+    ++received;
+    return buffer[position++];
   }
   size_t readBytes(char* buffer, size_t length) {
     size_t i = 0;
@@ -102,25 +123,37 @@ struct WeatherReader {
 
 bool fetchWeather(WeatherSnapshot& result, DiagnosticCode& failure) {
   failure = DiagnosticCode::Network;
-  char url[640];
-  snprintf(url, sizeof url,
-    "https://api.open-meteo.com/v1/forecast?latitude=%.6f&longitude=%.6f"
+  char request[768];
+  int size = snprintf(request, sizeof request,
+    "GET /v1/forecast?latitude=%.6f&longitude=%.6f"
     "&current=temperature_2m,apparent_temperature,weather_code,is_day"
     "&hourly=temperature_2m,precipitation_probability,weather_code,is_day"
     "&daily=temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,precipitation_probability_max,weather_code"
-    "&timezone=Europe%%2FBerlin&timeformat=unixtime&forecast_days=7", location.latitude, location.longitude);
+    "&timezone=Europe%%2FBerlin&timeformat=unixtime&forecast_days=7 HTTP/1.0\r\n"
+    "Host: api.open-meteo.com\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
+    location.latitude, location.longitude);
+  if (size <= 0 || size >= int(sizeof request)) { failure = DiagnosticCode::Invalid; return false; }
   WiFiClientSecure tls;
   tls.setCACert(roots);
   tls.setHandshakeTimeout(8);
-  HTTPClient http;
-  http.useHTTP10(true);
-  http.setConnectTimeout(8000);
-  http.setTimeout(8000);
-  if (!http.begin(tls, url)) return false;
-  int code = http.GET();
+  tls.setTimeout(8);
+  if (!tls.connect("api.open-meteo.com", 443, 8000)) return false;
+  if (tls.write(reinterpret_cast<const uint8_t*>(request), size) != size_t(size)) { tls.stop(); return false; }
+  WeatherHeaders headers(millis());
+  WeatherHeaderResult header = WeatherHeaderResult::Reading;
+  while (header == WeatherHeaderResult::Reading) {
+    uint32_t now = millis();
+    if (uint32_t(now - headers.started) >= WeatherHeaders::timeoutMs) { header = WeatherHeaderResult::Timeout; break; }
+    if (tls.available() > 0) {
+      int c = tls.read();
+      if (c >= 0) header = headers.feed(char(c), millis());
+    } else if (!tls.connected()) { header = WeatherHeaderResult::Invalid; break; }
+    else delay(1);
+  }
   bool ok = false;
-  failure = code < 0 ? DiagnosticCode::Network : DiagnosticCode::Http;
-  if (code == 200) {
+  failure = header == WeatherHeaderResult::Timeout ? DiagnosticCode::Timeout
+          : header == WeatherHeaderResult::HttpError ? DiagnosticCode::Http : DiagnosticCode::Invalid;
+  if (header == WeatherHeaderResult::Complete) {
     failure = DiagnosticCode::Invalid;
     StaticJsonDocument<1024> filter;
     filter["utc_offset_seconds"] = true;
@@ -128,13 +161,13 @@ bool fetchWeather(WeatherSnapshot& result, DiagnosticCode& failure) {
     filter["hourly"] = true;
     filter["daily"] = true;
     DynamicJsonDocument data(32768);
-    WeatherReader reader{http.getStream(), millis()};
+    WeatherReader reader{tls, millis()};
     if (!deserializeJson(data, reader, DeserializationOption::Filter(filter)))
       ok = parseWeather(data.as<JsonObjectConst>(), time(nullptr), result);
-    if (!ok && millis() - reader.started >= 15000) failure = DiagnosticCode::Timeout;
+    if (!ok && uint32_t(millis() - reader.started) >= 15000) failure = DiagnosticCode::Timeout;
   }
-  http.end();
-  Serial.printf("Weather HTTP %d, snapshot %s\n", code, ok ? "OK" : "failed");
+  tls.stop();
+  Serial.printf("Weather snapshot %s\n", ok ? "OK" : "failed");
   return ok;
 }
 
@@ -178,59 +211,70 @@ void sleepTouch() {
   Wire.end();
 }
 
-void sleepWeather(WeatherSchedule plan) {
+void sleepWeather(WeatherSchedule plan, bool displayed, bool hasCache, bool retryDisplay) {
   // A held button must not produce an immediate wake loop.
   unsigned long start = millis();
   while ((!digitalRead(0) || !digitalRead(BUTTON_1)) && millis() - start < 500) delay(10);
   uint64_t pins = (digitalRead(0) ? 1ULL : 0) | (digitalRead(BUTTON_1) ? 1ULL << BUTTON_1 : 0);
   int64_t now = time(nullptr);
+  plan = weatherFinishSchedule(plan, now, lastMorning);
   int64_t seconds = plan.clockValid ? max(int64_t(1), plan.target - now) : weatherClockRetrySeconds;
   bool release = pins != (1ULL | (1ULL << BUTTON_1));
   wakeTarget = plan.target;
-  wakeKind = release && seconds > 30 ? WakeRelease : plan.recovery ? WakeRecovery : WakeScheduled;
-  if (wakeKind == WakeRelease) seconds = 30;
-  if (pins) esp_sleep_enable_ext1_wakeup(pins, ESP_EXT1_WAKEUP_ANY_LOW);
-  esp_sleep_enable_timer_wakeup(uint64_t(seconds) * 1000000ULL);
-  sleepTouch();
-  Serial.flush();
-  esp_deep_sleep_start();
+  weatherEnterSleep(pins, seconds, release || retryDisplay, plan.clockValid,
+    [](uint64_t mask) { return esp_sleep_enable_ext1_wakeup(mask, ESP_EXT1_WAKEUP_ANY_LOW) == ESP_OK; },
+    [](uint64_t sec) { return esp_sleep_enable_timer_wakeup(sec * 1000000ULL) == ESP_OK; },
+    [&](const WeatherWakeRegistration& registration) {
+      wakeKind = !registration.timer ? 0 : retryDisplay ? WakeRefresh : registration.retry ? WakeRelease
+               : plan.recovery ? WakeRecovery : WakeScheduled;
+      if (displayed) diagnosticRecord(DiagnosticType::AppReady,
+          registration.healthy() && hasCache ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error,
+          registration.healthy() ? (hasCache ? DiagnosticCode::None : DiagnosticCode::Unavailable)
+                                 : DiagnosticCode::Other);
+      // Stage/Other (OK) and Stage/Unavailable (error) identify sleep registration.
+      diagnosticRecord(DiagnosticType::Stage,
+          registration.healthy() ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error,
+          registration.healthy() ? DiagnosticCode::Other : DiagnosticCode::Unavailable);
+    },
+    []() { sleepTouch(); Serial.flush(); esp_deep_sleep_start(); },
+    []() { Serial.flush(); delay(30000); ESP.restart(); });
 }
 
 void setup() {
   esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
   rtc_gpio_deinit(GPIO_NUM_21); rtc_gpio_deinit(GPIO_NUM_0);
   Serial.begin(115200);
+  diagnosticBegin(DiagnosticApp::Other, nullptr, "weather-1.0");
+  diagnosticRecord(DiagnosticType::AppStart);
   pinMode(BUTTON_1, INPUT_PULLUP); pinMode(0, INPUT_PULLUP);
   setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1); tzset();
   WiFi.persistent(false);
   if (!sharedPrefs.begin("dashboard", false) || !weatherPrefs.begin("weatherdash", false)) {
-    sleepWeather(weatherSchedule(0, -1));
+    sleepWeather(weatherSchedule(0, -1), false, false);
   }
   connection = readConnection(sharedPrefs);
   loadWeatherLocation();
-  int64_t lastDay = weatherPrefs.getLong64("lastMorning", -1);
+  lastMorning = weatherPrefs.getLong64("lastMorning", -1);
   int64_t initialNow = time(nullptr);
   bool timer = cause == ESP_SLEEP_WAKEUP_TIMER;
-  bool scheduled = timer && (wakeKind == WakeScheduled || wakeKind == WakeRelease)
-    && weatherScheduledAttempt(WeatherWake::Scheduled, initialNow, wakeTarget, lastDay);
+  bool scheduled = timer && (wakeKind == WakeScheduled || wakeKind == WakeRelease || wakeKind == WakeRefresh)
+    && weatherScheduledAttempt(WeatherWake::Scheduled, initialNow, wakeTarget, lastMorning);
   if (scheduled) {
-    lastDay = weatherLocalDay(wakeTarget);
-    weatherPrefs.putLong64("lastMorning", lastDay);
+    lastMorning = weatherLocalDay(wakeTarget);
+    weatherPrefs.putLong64("lastMorning", lastMorning);
   }
+  // Capture the morning deadline before waiting for either button or the panel.
+  pendingSchedule = weatherSchedule(initialNow, lastMorning);
   if (timer && wakeKind == WakeRelease && !scheduled)
-    sleepWeather(weatherSchedule(initialNow, lastDay));
-
-  diagnosticBegin(DiagnosticApp::Other, nullptr, "weather-1.0");
-  diagnosticRecord(DiagnosticType::AppStart);
+    sleepWeather(pendingSchedule, false, false);
 
   // A held BOOT key grounds the display strobe. Wait before driving GPIO0.
-  unsigned long releaseStart = millis();
-  while (!digitalRead(0) && millis() - releaseStart < 5000) delay(10);
-  if (!digitalRead(0)) sleepWeather(weatherSchedule(time(nullptr), lastDay));
+  if (!weatherWaitForBoot([]() { return millis(); }, []() { return digitalRead(0) != LOW; }, []() { delay(10); }))
+    sleepWeather(pendingSchedule, false, false, true);
 
   page = (uint8_t*)ps_malloc(W*H/2);
   strip = (uint8_t*)ps_malloc(W*stripHeight/2);
-  if (!page || !strip) sleepWeather(weatherSchedule(initialNow, lastDay));
+  if (!page || !strip) sleepWeather(pendingSchedule, false, false);
   memset(page, 255, W*H/2); epd_init(); pinMode(0, INPUT_PULLUP);
   bool stationWake = cause == ESP_SLEEP_WAKEUP_EXT1 && (esp_sleep_get_ext1_wakeup_status() & (1ULL << BUTTON_1));
   if (!connection.ssid[0] || (!timer && !digitalRead(BUTTON_1) && cause == ESP_SLEEP_WAKEUP_UNDEFINED)) configureBoard();
@@ -242,8 +286,6 @@ void setup() {
 
   WeatherSnapshot cached{}, fresh{};
   bool haveCache = loadWeatherCache(cached);
-  // Preserve the pre-fetch deadline if a manual update crosses 06:00.
-  WeatherSchedule before = weatherSchedule(time(nullptr), lastDay);
   bool updated = false;
   diagnosticRecord(DiagnosticType::WifiStart);
   if (connection.ssid[0]) {
@@ -263,7 +305,7 @@ void setup() {
       diagnosticRecord(DiagnosticType::ClockEnd, synced ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error,
                        synced ? DiagnosticCode::None : DiagnosticCode::Timeout);
       if (synced) {
-        if (!before.clockValid) before = weatherSchedule(time(nullptr), lastDay);
+        if (!pendingSchedule.clockValid) pendingSchedule = weatherSchedule(time(nullptr), lastMorning);
         DiagnosticCode failure;
         updated = fetchWeather(fresh, failure);
         diagnosticRecord(DiagnosticType::Stage, updated ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error,
@@ -282,13 +324,7 @@ void setup() {
   renderWeather(location, haveCache ? &cached : nullptr,
                 updated ? WeatherView::Fresh : haveCache ? WeatherView::Stale : WeatherView::Unavailable, battery);
   showPage();
-  diagnosticRecord(DiagnosticType::AppReady, haveCache ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error,
-                   haveCache ? DiagnosticCode::None : DiagnosticCode::Unavailable);
-  WeatherSchedule next = weatherSchedule(time(nullptr), lastDay);
-  if (before.clockValid && before.target <= time(nullptr) && weatherLocalDay(before.target) != lastDay) {
-    next = {true, before.target, 1, false};
-  }
-  sleepWeather(next);
+  sleepWeather(pendingSchedule, true, haveCache);
 }
 
 void loop() { delay(1000); }

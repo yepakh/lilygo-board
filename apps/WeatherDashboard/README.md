@@ -20,3 +20,7 @@ Build with `make WeatherDashboard` using the root Makefile settings. See
 Board diagnostics use the existing `other` application category and the
 `weather-1.0` version label. Startup, Wi-Fi, clock, forecast, display and
 readiness events are queued locally and sent when the manager is reachable.
+Sleep registration uses the existing `stage` event with `other` and an `ok`
+outcome on success, or `unavailable` and an `error` outcome on failure or
+deferred retry. Forecast and storage events use different codes. This keeps
+the events compatible with deployed Firmware Manager versions.

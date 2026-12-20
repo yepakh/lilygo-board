@@ -75,5 +75,7 @@ test-weather-dashboard:
 	mkdir -p build/tests
 	$(CXX) -std=c++11 -Wall -Wextra -Werror -I"$(ARDUINOJSON_DIR)" apps/WeatherDashboard/tests/weather_test.cpp -o build/tests/weather-test
 	./build/tests/weather-test
+	$(CXX) -std=c++11 -Wall -Wextra -Werror apps/WeatherDashboard/tests/weather_flow_test.cpp -o build/tests/weather-flow-test
+	./build/tests/weather-flow-test
 	python apps/WeatherDashboard/tests/manifest_test.py
 	python apps/WeatherDashboard/tests/diagnostics_test.py

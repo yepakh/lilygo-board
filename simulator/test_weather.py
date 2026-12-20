@@ -50,6 +50,18 @@ class WeatherSampleTests(unittest.TestCase):
             x0, x1 = 26 + i*908//5 + 3, 26 + (i+1)*908//5 - 3
             self.assertTrue(any(fresh[y*960+x0:y*960+x1].count(0) for y in range(404, 525)))
 
+    def test_actual_and_apparent_have_a_clear_gutter(self):
+        if not (export_weather.HERE / "dashboard.dll").exists():
+            self.skipTest("Build the native renderer with python simulator/build.py")
+        for actual, apparent in ((-12, -18), (-120, -140)):
+            data = copy.deepcopy(weather_sample.DEFAULT)
+            data["current"].update(temperature=actual, apparent=apparent, code=99)
+            pixels = export_weather.draw(data)
+            for y in range(85, 190):
+                self.assertEqual(pixels[y*960+250:y*960+258], b"\xff"*8)
+            self.assertTrue(any(pixels[y*960+112:y*960+245].count(0) for y in range(90, 150)))
+            self.assertTrue(any(pixels[y*960+263:y*960+368].count(0) for y in range(120, 160)))
+
     def test_simulator_switch_refresh_and_offline(self):
         if not (export_weather.HERE / "dashboard.dll").exists():
             self.skipTest("Build the native renderer with python simulator/build.py")
