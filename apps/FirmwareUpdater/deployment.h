@@ -8,6 +8,7 @@
 #include <LilyGoSetup.h>
 #include <DeploymentPolicy.h>
 #include <UpdaterBootPolicy.h>
+#include <LilyGoDiagnostics.h>
 
 constexpr size_t maxDeploymentConfig = 2048;
 constexpr size_t maxDeploymentImage = 3 * 1024 * 1024;
@@ -81,6 +82,7 @@ inline bool setBootSlot(int slot) {
 
 inline void startInstalled(const InstalledDeployment& installed) {
   if (!validOtaSlot(installed.slot) || !setBootSlot(installed.slot)) return;
+  diagnosticRecord(DiagnosticType::Handoff, DiagnosticOutcome::Ok);
   *reinterpret_cast<volatile uint32_t*>(LILYGO_BOOT_TICKET_ADDRESS) = LILYGO_BOOT_TICKET_MAGIC;
   ESP.restart();
 }
@@ -154,7 +156,7 @@ inline bool stageDeployment(Preferences& prefs, PendingDeployment& pending,
   return prefs.putBytes("pending", &pending, sizeof pending) == sizeof pending;
 }
 
-inline bool downloadSlot(const String& url, int slot) {
+inline bool downloadSlot(const String& url, int slot, bool& downloaded) {
   const esp_partition_t* part = otaSlot(slot);
   if (!part || part->size < maxDeploymentImage) return false;
   WiFiClient client;
@@ -198,5 +200,11 @@ inline bool downloadSlot(const String& url, int slot) {
     esp_ota_abort(handle);
     return false;
   }
-  return esp_ota_end(handle) == ESP_OK;
+  downloaded = true;
+  diagnosticRecord(DiagnosticType::DownloadEnd, DiagnosticOutcome::Ok);
+  diagnosticRecord(DiagnosticType::VerifyStart);
+  bool verified = esp_ota_end(handle) == ESP_OK;
+  diagnosticRecord(DiagnosticType::VerifyEnd, verified ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error,
+                   verified ? DiagnosticCode::None : DiagnosticCode::Verification);
+  return verified;
 }

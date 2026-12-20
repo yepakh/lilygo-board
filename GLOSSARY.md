@@ -15,3 +15,12 @@ The **Base firmware release** designated for installation by boards using the ma
 
 **Application deployment**:
 A selected application image and its matching configuration.
+
+**Board**:
+An independently identifiable LilyGo device.
+
+**Boot session**:
+An interval with a distinct elapsed-time origin.
+
+**Diagnostic event**:
+An observed occurrence recorded by a board during a boot session.

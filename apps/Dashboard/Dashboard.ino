@@ -11,6 +11,7 @@
 #include "manager_config.h"
 #include "settings_storage.h"
 #include <LilyGoSetup.h>
+#include <LilyGoDiagnostics.h>
 
 constexpr int maxDepartures = 6;
 RTC_DATA_ATTR int stop = 0;
@@ -138,6 +139,7 @@ void weather() {
 }
 
 void showPage() {
+  diagnosticRecord(DiagnosticType::DisplayStart);
   // GPIO0 doubles as the display shift-register strobe on the T5 S3.
   pinMode(0,OUTPUT);
   epd_poweron();
@@ -145,6 +147,7 @@ void showPage() {
   epd_draw_grayscale_image(epd_full_screen(), page);
   epd_poweroff_all();
   pinMode(0,INPUT_PULLUP);
+  diagnosticRecord(DiagnosticType::DisplayEnd, DiagnosticOutcome::Ok);
 }
 
 void fitLabel(int x, int y, String value, int size, int maxWidth) {
@@ -364,6 +367,8 @@ void setup() {
   rtc_gpio_deinit(GPIO_NUM_21);
   rtc_gpio_deinit(GPIO_NUM_0);
   Serial.begin(115200);
+  diagnosticBegin(DiagnosticApp::Dashboard, nullptr, "1.0");
+  diagnosticRecord(DiagnosticType::AppStart);
   pinMode(BUTTON_1,INPUT_PULLUP);
   pinMode(0,INPUT_PULLUP);
   bool setupHeld = esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_UNDEFINED && !digitalRead(BUTTON_1);
@@ -393,6 +398,7 @@ void setup() {
   attachInterrupt(BUTTON_1,switchPressed,FALLING);
   ids[0]=dashboardSetting("a"); ids[1]=dashboardSetting("b");
   platforms[0]=dashboardSetting("pa"); platforms[1]=dashboardSetting("pb");
+  bool ready = false;
   for (;;) {
     bool change = switchRequested;
     bool manual = change || refreshRequested;
@@ -415,28 +421,43 @@ void setup() {
     mv /= 8;
     int battery = mv < 2800 ? -1 : constrain((mv-3300)/9,0,100);
     unsigned long wifiStart = millis();
+    diagnosticRecord(DiagnosticType::WifiStart);
     WiFi.mode(WIFI_STA);
     // A channel hint changes scan order without pinning a specific router.
     WiFi.begin(connection.ssid,connection.password,lastChannel);
     unsigned long start = millis();
     while (WiFi.status()!=WL_CONNECTED && millis()-start<12000 && !switchRequested) delay(50);
     bool connected = WiFi.status()==WL_CONNECTED;
+    diagnosticRecord(DiagnosticType::WifiEnd,
+        connected ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error,
+        connected ? DiagnosticCode::None : DiagnosticCode::Network);
+    if (connected) diagnosticFlush(connection.url);
     if (connected) lastChannel = WiFi.channel();
     else if (!switchRequested) lastChannel = 0;
     if (connected && !switchRequested) {
+      diagnosticRecord(DiagnosticType::ClockStart);
       configTzTime("CET-1CEST,M3.5.0,M10.5.0/3","pool.ntp.org","time.google.com");
       tm local;
-      if (getLocalTime(&local,10000)) {
+      bool synced = getLocalTime(&local,10000);
+      diagnosticRecord(DiagnosticType::ClockEnd,
+          synced ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error,
+          synced ? DiagnosticCode::None : DiagnosticCode::Timeout);
+      if (synced) {
         if (!switchRequested) departures();
         if (!switchRequested) weather();
       }
       else status = "Clock sync failed";
     } else status = "Wi-Fi offline";
+    if (connected) diagnosticFlush(connection.url);
     WiFi.mode(WIFI_OFF);
     Serial.printf("Wi-Fi active %lu ms\n",millis()-wifiStart);
     if (!switchRequested) {
       memset(page,255,W*H/2);
       render(battery);
+      if (!ready) {
+        diagnosticRecord(DiagnosticType::AppReady, DiagnosticOutcome::Ok);
+        ready = true;
+      }
       sleepUntilButton(true);
     }
   }

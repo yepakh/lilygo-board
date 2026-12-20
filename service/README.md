@@ -24,6 +24,48 @@ python service/server.py --data firmware-data.sqlite3 --host 127.0.0.1 --port 80
 
 Open `http://localhost:8081` for the selection page and `http://localhost:8081/manage` for management. Python 3.8 or newer is required. Binding to `127.0.0.1` is local to this computer; a phone or board needs a reachable LAN address and an appropriate host binding.
 
+## Board diagnostics
+
+Open `/diagnostics` to select a board, filter its timeline, inspect retained
+timing samples and clear that board's history. Last received time is server
+receipt time and does not indicate that a board is online. Durations use
+events from the same boot session. Missing pairs remain unknown. Startup is
+the elapsed time at a successful `app_ready` event. Trial duration is available
+when trial start and confirmation or rollback share a session.
+
+The board posts up to 12 events to `POST /api/diagnostics/events`. The body has
+`board` and `events`. Each event has `session`, `seq`, `app`, `type`,
+`elapsed_ms`, `outcome`, `code`, `base_version`, `app_version`, `wall_time`,
+`lost`, `reset` and `wake`. Allowed values are defined in
+`service/diagnostics.py`. Wall time is optional Unix seconds. Receipt time is
+server Unix milliseconds. Boards send events in sequence order and retry
+unchanged batches. An accepted response acknowledges every event in the batch.
+No configuration values, URLs or credentials are diagnostic fields.
+
+`GET /api/diagnostics/boards` lists boards with retained events.
+`GET /api/diagnostics/boards/<board>` returns events, summary and receipt range.
+Optional `type`, `app`, `before` and `limit` parameters filter and paginate the
+timeline. `DELETE /api/diagnostics/boards/<board>` clears that board's events.
+The newest 10,000 events per board are retained. The trusted LAN restriction
+applies to these endpoints as well.
+
+To opt in a new app, include `LilyGoDiagnostics.h`, call
+`diagnosticBegin(DiagnosticApp::Other, nullptr, "1.0")` at startup, and use
+`diagnosticRecord` with the enums in `DiagnosticsQueue.h`. Call
+`diagnosticFlush` with the manager address while Wi-Fi is connected. The send
+task never delays startup or sleep waiting for the manager. Existing apps
+can continue to run without the header. Update the app version when releasing
+new firmware. See [the storage decision](../docs/adr/0002-board-diagnostic-storage.md).
+
+Run `make test-diagnostics`, `python -m unittest discover -s service/tests`
+and `npm test --prefix frontend`. Build the frontend and the three affected
+sketches before release. Physical checks still require an authorized board.
+Disconnect Wi-Fi during startup, reconnect and verify the early events arrive
+once. Exercise reset and deep sleep, interrupt an OTA download and trial,
+and compare displayed timings with observed startup and refresh. Check NVS
+space and long-run wear on the target board. Do not flash or deploy without
+authorization.
+
 The SQLite database contains firmware and configuration values, potentially including secrets. Keep it private and back it up securely. The service uses unauthenticated HTTP: anyone on its network can read configuration or change firmware. Keep it on a trusted LAN; do not expose it to the internet.
 
 ## Run with Docker Compose

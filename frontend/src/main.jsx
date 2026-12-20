@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./style.css";
 import { BaseFirmwareSelection, BaseFirmwareUpload } from "./base-firmware.jsx";
+import { DiagnosticsPage } from "./diagnostics.jsx";
 
 async function api(path, data, method) {
   const response = await fetch(path, {
@@ -598,6 +599,7 @@ export function App() {
             Manage firmware ↗
           </a>
         )}
+        {!manage && <a className="top-link" href="/diagnostics">Diagnostics ↗</a>}
         <span> LILYGO STUDIO · LOCAL</span>
       </footer>
     </div>
@@ -605,4 +607,4 @@ export function App() {
 }
 
 const root = document.getElementById("root");
-if (root) createRoot(root).render(<App />);
+if (root) createRoot(root).render(window.location.pathname === "/diagnostics" ? <DiagnosticsPage /> : <App />);

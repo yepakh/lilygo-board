@@ -1,5 +1,6 @@
 #include <WiFiClientSecure.h>
 #include <LilyGoSetup.h>
+#include <LilyGoDiagnostics.h>
 #include <driver/rtc_io.h>
 #include "bus_storage.h"
 #include "bus_parse.h"
@@ -85,6 +86,8 @@ void sleepBoard() {
 
 void setup() {
   Serial.begin(115200);
+  diagnosticBegin(DiagnosticApp::BusScheduler, nullptr, "1.0");
+  diagnosticRecord(DiagnosticType::AppStart);
   rtc_gpio_deinit(GPIO_NUM_21);
   rtc_gpio_deinit(GPIO_NUM_0);
   pinMode(button_pin, INPUT_PULLUP);
@@ -109,14 +112,18 @@ void setup() {
   }
 
   Serial.printf("Processing mode: %i\n", mode);
+  bool displayed = false;
   switch (mode) {
     case MODE_0:
-      process_station_info(settings.id[0], settings.platform[0]);
+      displayed = process_station_info(settings.id[0], settings.platform[0]);
       break;
     case MODE_1:
-      process_station_info(settings.id[1], settings.platform[1]);
+      displayed = process_station_info(settings.id[1], settings.platform[1]);
       break;
   }
+  diagnosticRecord(DiagnosticType::AppReady,
+      displayed ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error,
+      displayed ? DiagnosticCode::None : DiagnosticCode::Unavailable);
 
   sleepBoard();
 }
@@ -137,13 +144,17 @@ void correct_refv() {
 }
 
 bool wifi_on() {
+  diagnosticRecord(DiagnosticType::WifiStart);
   Preferences shared;
   ConnectionSettings connection{};
   if (shared.begin("dashboard", true)) {
     connection = readConnection(shared);
     shared.end();
   }
-  if (!connection.ssid[0]) return false;
+  if (!connection.ssid[0]) {
+    diagnosticRecord(DiagnosticType::WifiEnd, DiagnosticOutcome::Error, DiagnosticCode::Unavailable);
+    return false;
+  }
   const char* ssid = connection.ssid;
   const char* pass = connection.password;
   String bssid_str = prefs.getString("bssid", "");
@@ -199,7 +210,12 @@ bool wifi_on() {
     }
   }
 
-  if (WiFi.status() == WL_CONNECTED) {
+  bool connected = WiFi.status() == WL_CONNECTED;
+  diagnosticRecord(DiagnosticType::WifiEnd,
+      connected ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error,
+      connected ? DiagnosticCode::None : DiagnosticCode::Network);
+  if (connected) {
+    diagnosticFlush(connection.url);
     Serial.println("\nConnected to the WiFi network");
 
     if (!is_fast_connect) {
@@ -211,6 +227,7 @@ bool wifi_on() {
       prefs.putString("subnet", WiFi.subnetMask().toString());
     }
 
+    diagnosticRecord(DiagnosticType::ClockStart);
     unsigned long start = millis();
     unsigned long timeout = 5000;
     configTzTime(time_zone, ntp_server_1, ntp_server_2);
@@ -219,6 +236,11 @@ bool wifi_on() {
       time(&now);
       delay(50);
     }
+    bool synced = now >= 1000000000;
+    diagnosticRecord(DiagnosticType::ClockEnd,
+        synced ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error,
+        synced ? DiagnosticCode::None : DiagnosticCode::Timeout);
+    diagnosticFlush(connection.url);
   } else if (WiFi.status() == WL_NO_SSID_AVAIL) {
     Serial.println("\nNetwork not found");
   } else {
@@ -232,7 +254,7 @@ Mode switch_mode(Mode current) {
   return (Mode)next;
 }
 
-void process_station_info(const char* station_id, const char* platform_filter) {
+bool process_station_info(const char* station_id, const char* platform_filter) {
   Serial.println("process_station_info start");
 
   epd_poweron();
@@ -247,6 +269,7 @@ void process_station_info(const char* station_id, const char* platform_filter) {
   StationInfo info = parse_station_info(json, platform_filter, max_display_items);
   Serial.println("Initial station info:\n");
   log_station_info(info);
+  diagnosticRecord(DiagnosticType::DisplayStart);
 
   int32_t cursor_x = 10;
   int32_t cursor_y = 40;
@@ -255,7 +278,8 @@ void process_station_info(const char* station_id, const char* platform_filter) {
     write_string((GFXfont*)&FiraSans, "Failed to get station info", &cursor_x, &cursor_y, NULL);
     WiFi.disconnect(true);
     epd_poweroff_all();
-    return;
+    diagnosticRecord(DiagnosticType::DisplayEnd, DiagnosticOutcome::Ok);
+    return false;
   }
 
   //print the title
@@ -315,7 +339,9 @@ void process_station_info(const char* station_id, const char* platform_filter) {
   WiFi.disconnect(true);
 
   epd_poweroff_all();
+  diagnosticRecord(DiagnosticType::DisplayEnd, DiagnosticOutcome::Ok);
   Serial.println("processButtonPress end");
+  return true;
 }
 
 String get_battery_pct() {

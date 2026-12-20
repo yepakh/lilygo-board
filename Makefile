@@ -45,6 +45,13 @@ test-deployment:
 	$(CXX) -std=c++11 -Wall -Wextra -Werror libraries/LilyGoSetup/tests/deployment_policy_test.cpp -o build/tests/deployment-policy-test
 	./build/tests/deployment-policy-test
 
+.PHONY: test-diagnostics
+test-diagnostics:
+	mkdir -p build/tests
+	$(CXX) -std=c++11 -Wall -Wextra -Werror libraries/LilyGoSetup/tests/diagnostics_queue_test.cpp -o build/tests/diagnostics-queue-test
+	./build/tests/diagnostics-queue-test
+	python -m unittest discover -s service/tests -p "test_diagnostics.py"
+
 .PHONY: test-base-firmware
 test-base-firmware:
 	mkdir -p build/tests
