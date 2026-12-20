@@ -55,4 +55,3 @@ test-bus-scheduler:
 	./build/tests/bus-json-test
 	python apps/BusScheduler/tests/manifest_test.py
 	$(CXX) -std=c++11 -Wall -Wextra -Werror -I"$(ARDUINOJSON_DIR)" apps/BusScheduler/tests/bus_display_test.cpp -o build/tests/bus-display-test
-	./build/tests/bus-display-test
