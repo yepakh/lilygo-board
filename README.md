@@ -1,5 +1,7 @@
 # LilyGo e-paper board
 
+Want to create your own dashboard with Codex? Start with the [dashboard factory guide](docs/dashboard-factory.md).
+
 ## Hardware
 
 LILYGO T5-4.7-S3, ESP32-S3 with 16 MB flash, 8 MB OPI PSRAM and a 960 × 540 grayscale e-paper panel.

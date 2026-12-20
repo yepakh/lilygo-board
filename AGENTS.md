@@ -1,5 +1,7 @@
 # LilyGo development rules
 
+For requests to create or resume a dashboard, follow the [dashboard factory workflow](docs/dashboard-factory.md) from requirements through physical-board approval.
+
 Read only the project skills for the code being changed or reviewed. Combine
 skills for cross-language work. A Dashboard-only change needs just Arduino.
 
