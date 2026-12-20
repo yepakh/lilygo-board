@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./style.css";
+import { BaseFirmwareSelection, BaseFirmwareUpload } from "./base-firmware.jsx";
 
 async function api(path, data, method) {
   const response = await fetch(path, {
@@ -560,7 +561,7 @@ export function App() {
           </div>
         )}
         {manage ? (
-          <FirmwareManagement
+          <><FirmwareManagement
             {...{
               items,
               selected,
@@ -577,7 +578,7 @@ export function App() {
               save,
               reset,
             }}
-          />
+          /><div className="base-management"><BaseFirmwareUpload api={api} readFile={readFile} /></div></>
         ) : (
           <div className="selection">
             <FirmwareSelection
@@ -586,6 +587,7 @@ export function App() {
             <FirmwareConfiguration
               {...{ item, values, setValues, setMessage, apply, busy }}
             />
+            <BaseFirmwareSelection api={api} />
           </div>
         )}
       </main>

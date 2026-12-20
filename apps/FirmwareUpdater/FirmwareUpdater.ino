@@ -2,6 +2,7 @@
 #include <HTTPClient.h>
 #define ARDUINOJSON_USE_LONG_LONG 1
 #include "deployment.h"
+#include "base_firmware.h"
 #include <memory>
 #include <new>
 #include <inttypes.h>
@@ -9,6 +10,7 @@
 #include <Preferences.h>
 #include <esp_sleep.h>
 #include <esp_system.h>
+#include <esp_task_wdt.h>
 #include <esp_attr.h>
 #include <driver/rtc_io.h>
 #include <LilyGoSetup.h>
@@ -98,11 +100,26 @@ void markUpdaterSleep() {
 
 void setup() {
   Serial.begin(115200);
+  // Keep the updater compatibility marker in the image for release validation.
+  Serial.println(baseImageMarker);
   delay(1000);
   rtc_gpio_deinit(GPIO_NUM_21);
   pinMode(setupButton, INPUT_PULLUP);
   pinMode(0, INPUT_PULLUP);
   WiFi.persistent(false);
+  BaseState base;
+  int baseRecord;
+  if (!readBaseState(base, baseRecord)) retry("Cannot read base firmware storage.");
+  int running = runningBaseSlot();
+  bool trialWatchdog = false;
+  if (base.phase == BASE_TRIAL && running == (int)base.candidate_slot) {
+    esp_err_t status = esp_task_wdt_status(nullptr);
+    if (status == ESP_ERR_INVALID_STATE && esp_task_wdt_init(30, true) == ESP_OK)
+      status = esp_task_wdt_status(nullptr);
+    if (status == ESP_ERR_NOT_FOUND) trialWatchdog = esp_task_wdt_add(nullptr) == ESP_OK;
+  }
+  const char* runningVersion = base.phase == BASE_TRIAL && running == (int)base.candidate_slot
+      ? base.candidate_version : base.confirmed_version;
   Preferences prefs;
   if (!prefs.begin("dashboard", false)) retry("Cannot open connection storage.");
   ConnectionSettings connection = readConnection(prefs);
@@ -114,10 +131,81 @@ void setup() {
        (esp_sleep_get_ext1_wakeup_status() & (1ULL << setupButton)));
   setupRequest = 0;
   if (!requested) requested = setupButtonHeld();
-  if (requested || !validWifiFields(ssid.c_str(), password.c_str(), manager.c_str())) {
+  bool validConnection = validWifiFields(ssid.c_str(), password.c_str(), manager.c_str());
+  // Every handoff, including unchanged and offline boots, needs the legacy
+  // keys to match the shared setup record.
+  if (validConnection) {
+    LegacyWifiStore legacy{prefs};
+    bool compatible = syncLegacyWifi(legacy, connection);
+    if (!compatible) retry("Cannot synchronize legacy Wi-Fi settings.");
+  }
+  prefs.end();
+  Preferences state;
+  if (!state.begin("updater", false)) retry("Cannot open updater storage.");
+  InstalledDeployment installed{};
+  if (!findInstalled(state, installed)) retry("Cannot record installed firmware.");
+  std::unique_ptr<PendingDeployment> pending(new (std::nothrow) PendingDeployment{});
+  if (!pending) retry("Cannot allocate updater storage.");
+
+  // Finish a transaction interrupted after image validation before contacting
+  // the manager. The old slot remains intact until the new one is selected.
+  if (state.isKey("pending") && !readPending(state, *pending)) {
+    state.end();
+    retry("Cannot read pending deployment.");
+  }
+  bool recoveredDeployment = false;
+  if (state.isKey("pending")) {
+    if (deploymentAction(installed.identity, pending->installed.identity) == DeploymentAction::None) {
+      PendingStore committed{state, *pending, installed};
+      if (!finishCommittedDeployment(committed)) {
+        state.end();
+        retry("Cannot reconcile completed deployment.");
+      }
+      recoveredDeployment = true;
+    } else {
+      PendingStore store{state, *pending, installed};
+      DeploymentCompletion result = verifiedOtaSlot(pending->installed.slot)
+          ? completeDeployment(store) : rollbackDeployment(store);
+      if (result == DeploymentCompletion::RecoveryRequired) {
+        state.end();
+        retry("Deployment recovery required.");
+      }
+      if (result == DeploymentCompletion::Installed) {
+        installed = pending->installed;
+        recoveredDeployment = true;
+      } else {
+        Serial.println("Pending deployment rolled back.");
+      }
+    }
+  }
+
+  // Confirm only after local storage and any application journal are healthy.
+  // Network access is deliberately not a prerequisite for confirmation.
+  if (base.phase == BASE_TRIAL && running == (int)base.candidate_slot) {
+    if (!baseConfirm(&base, running) || !saveBaseState(base)) {
+      state.end();
+      retry("Cannot confirm base firmware.");
+    }
+  }
+  if (trialWatchdog) esp_task_wdt_delete(nullptr);
+  if (base.notice != BASE_NO_NOTICE && initUpdaterDisplay()) {
+    memset(page, 255, W*H/2);
+    label(W/2,240,base.notice == BASE_SUCCESS ? "Base firmware updated" : "Base firmware rolled back",80,1);
+    char first[24];
+    snprintf(first, sizeof first, "%.23s", base.confirmed_version);
+    label(W/2,320,first,64,1);
+    if (strlen(base.confirmed_version) > 23) label(W/2,355,base.confirmed_version + 23,64,1);
+    showPage();
+    delay(2000);
+    base.notice = BASE_NO_NOTICE;
+    saveBaseState(base);
+  }
+  if (requested || !validConnection) {
+    state.end();
+    if (!prefs.begin("dashboard", false)) retry("Cannot open connection storage.");
     if (!initUpdaterDisplay()) retry("Cannot allocate setup display.");
     lastUpdaterNotice = 0;
-    SetupResult result = runLilyGoSetup(prefs, "", nullptr, nullptr);
+    SetupResult result = runLilyGoSetup(prefs, "", nullptr, nullptr, true, runningVersion);
     memset(page, 255, W*H/2);
     if (result != SetupResult::Saved) {
       label(W/2,240,result == SetupResult::Failed ? "Setup failed" : "Setup timed out",100,1);
@@ -138,53 +226,12 @@ void setup() {
     }
     showUpdaterStatus("Settings saved. Restarting.");
     ESP.restart();
+    return;
   }
-  // Every handoff, including unchanged and offline boots, needs the legacy
-  // keys to match the shared setup record.
-  LegacyWifiStore legacy{prefs};
-  bool compatible = syncLegacyWifi(legacy, connection);
-  prefs.end();
-  if (!compatible) retry("Cannot synchronize legacy Wi-Fi settings.");
-  Preferences state;
-  if (!state.begin("updater", false)) retry("Cannot open updater storage.");
-  InstalledDeployment installed{};
-  if (!findInstalled(state, installed)) retry("Cannot record installed firmware.");
-  std::unique_ptr<PendingDeployment> pending(new (std::nothrow) PendingDeployment{});
-  if (!pending) retry("Cannot allocate updater storage.");
-
-  // Finish a transaction interrupted after image validation before contacting
-  // the manager. The old slot remains intact until the new one is selected.
-  if (state.isKey("pending") && !readPending(state, *pending)) {
+  if (recoveredDeployment) {
     state.end();
-    retry("Cannot read pending deployment.");
-  }
-  if (state.isKey("pending")) {
-    if (deploymentAction(installed.identity, pending->installed.identity) == DeploymentAction::None) {
-      PendingStore committed{state, *pending, installed};
-      if (!finishCommittedDeployment(committed)) {
-        state.end();
-        retry("Cannot reconcile completed deployment.");
-      }
-      state.end();
-      startInstalled(installed);
-      retry("Cannot start installed firmware.");
-    }
-    PendingStore store{state, *pending, installed};
-    DeploymentCompletion result = verifiedOtaSlot(pending->installed.slot)
-        ? completeDeployment(store) : rollbackDeployment(store);
-    if (result == DeploymentCompletion::RecoveryRequired) {
-      state.end();
-      retry("Deployment recovery required.");
-    }
-    if (result == DeploymentCompletion::Installed) {
-      installed = pending->installed;
-      state.end();
-      startInstalled(installed);
-      retry("Cannot start installed firmware.");
-    }
-    // Rollback was verified and the journal retired. Query the manager again
-    // so a replacement deployment can recover from a persistent failure.
-    Serial.println("Pending deployment rolled back.");
+    startInstalled(installed);
+    retry("Cannot start installed firmware.");
   }
 
   auto fallback = [&]() {
@@ -201,6 +248,7 @@ void setup() {
     retry("Wi-Fi connection failed; retrying.");
   }
   if (manager.endsWith("/")) manager.remove(manager.length()-1);
+  checkBaseSelection(manager, base);
 
   WiFiClient client;
   HTTPClient request;

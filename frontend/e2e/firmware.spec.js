@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import readline from 'node:readline';
+import { createHash } from 'node:crypto';
 
 let child, directory, base;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -18,6 +19,43 @@ test.beforeAll(async () => {
   base = `http://127.0.0.1:${port}`;
 });
 
+function baseImage(payload) {
+  const header = Buffer.alloc(24);
+  header[0] = 0xe9; header[1] = 1; header.writeUInt16LE(9, 12); header[23] = 1;
+  const descriptor = Buffer.alloc(4);
+  descriptor.writeUInt32LE(0xabcd5432);
+  const data = Buffer.concat([descriptor, Buffer.from('LILYGO_BASE_FW_V1' + payload)]);
+  const segment = Buffer.alloc(8);
+  segment.writeUInt32LE(0x3c000020); segment.writeUInt32LE(data.length, 4);
+  let checksum = 0xef;
+  for (const byte of data) checksum ^= byte;
+  const body = Buffer.concat([header, segment, data]);
+  const padded = Buffer.concat([body, Buffer.alloc((15 - body.length % 16 + 16) % 16), Buffer.from([checksum])]);
+  return Buffer.concat([padded, createHash('sha256').update(padded).digest()]);
+}
+
+test('upload, independently apply, retry and clear base releases', async ({page, request}) => {
+  const before = await (await request.get(base + '/api/deployment/status')).json();
+  const image = baseImage('new');
+  await page.goto(base + '/manage');
+  await page.getByLabel('Base firmware version').fill('2.0');
+  await page.getByLabel('Base firmware binary').setInputFiles({name:'updater.bin',buffer:image});
+  await page.getByRole('button', {name:'Upload base firmware'}).click();
+  await expect(page.getByText('Base firmware uploaded.')).toBeVisible();
+  expect((await (await request.get(base + '/api/base/status')).json()).selection).toBeNull();
+  await page.getByRole('link', {name:/Back to dashboard/}).click();
+  await page.getByLabel('Base firmware release').selectOption('2.0');
+  await page.getByRole('button', {name:'Apply base firmware'}).click();
+  await expect(page.getByText('Selected base release: 2.0')).toBeVisible();
+  const first = (await (await request.get(base + '/api/base/status')).json()).selection.id;
+  await page.getByRole('button', {name:'Apply base firmware'}).click();
+  await expect.poll(async () => (await (await request.get(base + '/api/base/status')).json()).selection.id).toBeGreaterThan(first);
+  expect(await (await request.get(base + '/api/deployment/status')).json()).toEqual(before);
+  expect(await (await request.get(base + '/api/base/releases/2.0/firmware.bin')).body()).toEqual(image);
+  await page.getByRole('button', {name:'Clear selection'}).click();
+  await expect(page.getByText('No base release selected.')).toBeVisible();
+});
+
 test.afterAll(async () => {
   if (child && child.exitCode === null) { child.kill(); await new Promise(resolve => child.once('exit', resolve)); }
   if (directory) await rm(directory, {recursive:true, force:true});
@@ -29,7 +67,7 @@ test('add firmware, configure, apply, reload and retrieve the original image', a
   await page.goto(base + '/manage');
   await page.getByLabel('Name', {exact:true}).fill('Integration dashboard');
   await page.getByLabel('Description').fill('Test display');
-  await page.getByLabel('Firmware binary').setInputFiles({name:'fixture.bin',mimeType:'application/octet-stream',buffer:binary});
+  await page.getByLabel('Firmware binary', {exact:true}).setInputFiles({name:'fixture.bin',mimeType:'application/octet-stream',buffer:binary});
   await page.getByLabel('Screen preview').setInputFiles({name:'preview.png',mimeType:'image/png',buffer:png});
   await page.getByLabel('Template format').selectOption('json');
   await page.getByLabel('Configuration template').fill('{\"stop\":\"{{stop}}\"}');

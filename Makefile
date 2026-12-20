@@ -45,6 +45,12 @@ test-deployment:
 	$(CXX) -std=c++11 -Wall -Wextra -Werror libraries/LilyGoSetup/tests/deployment_policy_test.cpp -o build/tests/deployment-policy-test
 	./build/tests/deployment-policy-test
 
+.PHONY: test-base-firmware
+test-base-firmware:
+	mkdir -p build/tests
+	$(CXX) -std=c++11 -Wall -Wextra -Werror libraries/LilyGoSetup/tests/base_firmware_policy_test.cpp -o build/tests/base-firmware-test
+	./build/tests/base-firmware-test
+
 .PHONY: test-bus-scheduler
 ARDUINOJSON_DIR ?= $(HOME)/Documents/Arduino/libraries/ArduinoJson/src
 test-bus-scheduler:
