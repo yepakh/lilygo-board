@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 
 const types = ["boot", "updater_select", "download_start", "download_end", "verify_start",
   "verify_end", "trial_start", "confirm", "rollback", "handoff", "app_start", "app_ready",
-  "display_start", "display_end", "wifi_start", "wifi_end", "clock_start", "clock_end"];
+  "display_start", "display_end", "wifi_start", "wifi_end", "clock_start", "clock_end", "stage"];
 const apps = ["updater", "dashboard", "bus_scheduler", "other"];
 const label = (value) => value.replaceAll("_", " ");
 const date = (value) => value == null ? "Unknown" : new Date(value).toLocaleString();
@@ -25,6 +25,7 @@ export function DiagnosticsPage() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [older, setOlder] = useState(null);
+  const generation = useRef(0);
 
   useEffect(() => {
     let active = true;
@@ -38,32 +39,35 @@ export function DiagnosticsPage() {
 
   useEffect(() => {
     let active = true;
+    ++generation.current;
     setData(null);
     setOlder(null);
     setError("");
     setBusy(false);
-    if (!board) return () => { active = false; };
+    if (!board) return () => { active = false; ++generation.current; };
     const query = new URLSearchParams();
     if (type) query.set("type", type);
     if (app) query.set("app", app);
     request("/api/diagnostics/boards/" + board + "?" + query).then((result) => {
       if (active) { setData(result); setOlder(result.next_before); }
     }).catch((e) => { if (active) setError(e.message); });
-    return () => { active = false; };
+    return () => { active = false; ++generation.current; };
   }, [board, type, app, revision]);
 
   async function loadOlder() {
     if (!older || busy) return;
+    const requestGeneration = generation.current;
     setBusy(true);
     const query = new URLSearchParams({ before: String(older) });
     if (type) query.set("type", type);
     if (app) query.set("app", app);
     try {
       const result = await request("/api/diagnostics/boards/" + board + "?" + query);
+      if (requestGeneration !== generation.current) return;
       setData((current) => current && ({ ...current, events: [...current.events, ...result.events] }));
       setOlder(result.next_before);
-    } catch (e) { setError(e.message); }
-    finally { setBusy(false); }
+    } catch (e) { if (requestGeneration === generation.current) setError(e.message); }
+    finally { if (requestGeneration === generation.current) setBusy(false); }
   }
   async function clear() {
     if (!board || !window.confirm("Clear diagnostic history for " + board + "?")) return;
@@ -111,6 +115,13 @@ export function DiagnosticsPage() {
           <div><dt>Rollbacks</dt><dd>{summary.rollbacks}</dd></div>
           <div><dt>Reported queue losses</dt><dd>{summary.lost}</dd></div>
         </dl>
+      </section>}
+      {data && <section className="card">
+        <h2>Recent errors</h2>
+        {!data.recent_errors?.length ? <p>No errors in retained history.</p> :
+          <ul className="diagnostic-events">{data.recent_errors.map((event) =>
+            <li key={event.id}><strong>{label(event.type)}</strong> · {label(event.app)} · {event.code}
+              <small>Received {date(event.received)}</small></li>)}</ul>}
       </section>}
       {board && <section className="card">
         <h2>Event timeline</h2>

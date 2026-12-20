@@ -29,6 +29,7 @@ request = source[start:end]
 
 harness = r"""
 #include <cstring>
+#include <cassert>
 #include <cstdio>
 #include <cstdarg>
 #include <stdexcept>
@@ -52,6 +53,15 @@ int esp_sleep_get_wakeup_cause() { return wakeCause; }
 unsigned long long esp_sleep_get_ext1_wakeup_status() { return wakePins; }
 int visibleStatus=0;
 std::string serialLog;
+std::string diagnosticLog;
+enum class DiagnosticType { UpdaterSelect };
+enum class DiagnosticOutcome { None, Error };
+enum class DiagnosticCode { Unavailable, Network, Http };
+void diagnosticRecord(DiagnosticType, DiagnosticOutcome outcome, DiagnosticCode code) {
+  diagnosticLog += outcome == DiagnosticOutcome::None ? "none:" : "error:";
+  diagnosticLog += code == DiagnosticCode::Unavailable ? "unavailable;" :
+                   code == DiagnosticCode::Network ? "network;" : "http;";
+}
 struct Preferences { void end() {} } prefs;
 struct Esp { void restart() { restarted=true; refreshedBeforeRestart=refreshed; restartAt=clockMs; } } ESP;
 struct SerialStub {
@@ -92,7 +102,7 @@ bool requestedOnBoot() {
 BOOT
   return requested;
 }
-void fallback() {}
+void fallback() { diagnosticLog += "fallback;"; }
 void requestFlow(Request& request) {
 REQUEST
 }
@@ -110,13 +120,20 @@ int main() {
     }
   }
   setupResult = SetupResult::Saved;
-  for (int status : {-1, 404}) {
+  for (int status : {-1, 404, 500}) {
     Request request; request.code = status;
     serialLog.clear();
     refreshed = false;
+    diagnosticLog.clear();
     try { requestFlow(request); } catch (const std::runtime_error&) {}
     if (!request.ended || !refreshed || visibleStatus != status || serialLog.find(std::to_string(status)) == std::string::npos) {
       puts("RED: deployment failure status is absent from diagnostics");
+      ok = false;
+    }
+    const char* expected = status == 404 ? "none:unavailable;fallback;" :
+                           status < 0 ? "error:network;fallback;" : "error:http;fallback;";
+    if (diagnosticLog != expected) {
+      puts("RED: failed selection was not recorded before fallback");
       ok = false;
     }
   }

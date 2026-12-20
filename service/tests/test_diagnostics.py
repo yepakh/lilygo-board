@@ -111,6 +111,16 @@ class DiagnosticsTests(unittest.TestCase):
         result = diagnostics.timeline(self.db, '112233445566')
         self.assertEqual(result['summary']['download_ms'], {'count': 1, 'average': 40})
         self.assertIsNone(result['summary']['startup_ms']['average'])
+        self.ingest('112233445566', [event(2, type='rollback', outcome='error', code='verification')])
+        self.assertEqual(diagnostics.timeline(self.db, '112233445566')['recent_errors'][0]['type'], 'rollback')
+
+    def test_application_rollback_does_not_consume_base_trial(self):
+        self.ingest('AABBCCDDEEFF', [
+            event(0, app='updater', type='trial_start', elapsed_ms=10),
+            event(1, app='updater', type='rollback', outcome='error', elapsed_ms=20),
+            event(2, app='updater', type='confirm', elapsed_ms=35)])
+        self.assertEqual(diagnostics.timeline(self.db, 'AABBCCDDEEFF')['summary']['trial_ms'],
+                         {'count': 1, 'average': 25})
 
 
 if __name__ == '__main__':

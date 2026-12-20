@@ -11,7 +11,7 @@ TYPES = {
     'boot', 'updater_select', 'download_start', 'download_end',
     'verify_start', 'verify_end', 'trial_start', 'confirm', 'rollback',
     'handoff', 'app_start', 'app_ready', 'display_start', 'display_end',
-    'wifi_start', 'wifi_end', 'clock_start', 'clock_end',
+    'wifi_start', 'wifi_end', 'clock_start', 'clock_end', 'stage',
 }
 OUTCOMES = {'none', 'ok', 'error'}
 CODES = {'none', 'timeout', 'network', 'storage', 'invalid', 'verification',
@@ -122,7 +122,7 @@ def summary(rows):
     starts = {}
     pairs = {'download_end': ('download_start', 'download_ms'),
              'verify_end': ('verify_start', 'verification_ms'),
-             'confirm': ('trial_start', 'trial_ms'), 'rollback': ('trial_start', 'trial_ms')}
+             'confirm': ('trial_start', 'trial_ms')}
     for event in rows:
         kind, elapsed = event['type'], event['elapsed_ms']
         key = (event['session'], event['app'])
@@ -151,9 +151,12 @@ def timeline(db, board, kind=None, app=None, before=None, limit=100):
         raise ValueError('Invalid diagnostic filter')
     if not integer(limit, 1, 200) or before is not None and not integer(before, 1, 2**63 - 1):
         raise ValueError('Invalid diagnostic pagination')
-    all_rows = db.execute('SELECT payload, received FROM diagnostic_events WHERE board=? ORDER BY id',
+    all_rows = db.execute('SELECT payload, received, id FROM diagnostic_events WHERE board=? ORDER BY id',
                           (board,)).fetchall()
     events = [json.loads(row[0]) for row in all_rows]
+    recent_errors = [{'id': row[2], 'received': row[1], **event}
+                     for row, event in zip(reversed(all_rows), reversed(events))
+                     if event['outcome'] == 'error']
     clauses, params = ['board=?'], [board]
     if before is not None:
         clauses.append('id<?')
@@ -171,6 +174,7 @@ def timeline(db, board, kind=None, app=None, before=None, limit=100):
     more = len(selected) > limit
     selected = selected[:limit]
     return {'events': selected, 'next_before': selected[-1]['id'] if more else None,
+            'recent_errors': recent_errors[:10],
             'summary': summary(events),
             'range': {'first': min((r[1] for r in all_rows), default=None),
                       'last': max((r[1] for r in all_rows), default=None),

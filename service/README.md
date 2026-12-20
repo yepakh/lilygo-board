@@ -31,7 +31,8 @@ timing samples and clear that board's history. Last received time is server
 receipt time and does not indicate that a board is online. Durations use
 events from the same boot session. Missing pairs remain unknown. Startup is
 the elapsed time at a successful `app_ready` event. Trial duration is available
-when trial start and confirmation or rollback share a session.
+when trial start and confirmation share a session. A rollback after a reboot
+has no comparable elapsed-time origin.
 
 The board posts up to 12 events to `POST /api/diagnostics/events`. The body has
 `board` and `events`. Each event has `session`, `seq`, `app`, `type`,

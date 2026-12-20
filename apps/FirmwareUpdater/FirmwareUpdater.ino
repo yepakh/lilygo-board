@@ -267,11 +267,15 @@ void setup() {
   request.setConnectTimeout(10000);
   request.setTimeout(15000);
   if (!request.begin(client, manager + "/api/deployment")) {
+    diagnosticRecord(DiagnosticType::UpdaterSelect, DiagnosticOutcome::Error, DiagnosticCode::Network);
     fallback();
     retry("Cannot open deployment request.");
   }
   int status = request.GET();
   if (status != HTTP_CODE_OK) {
+    diagnosticRecord(DiagnosticType::UpdaterSelect,
+        status == 404 ? DiagnosticOutcome::None : DiagnosticOutcome::Error,
+        status == 404 ? DiagnosticCode::Unavailable : status <= 0 ? DiagnosticCode::Network : DiagnosticCode::Http);
     Serial.printf("Deployment request failed (HTTP status %d)\n", status);
     request.end();
     fallback();
@@ -281,16 +285,18 @@ void setup() {
   DeserializationError error = deserializeJson(deployment, request.getStream());
   request.end();
   if (error || !deployment["id"].is<uint64_t>() || !deployment["config"].is<const char*>()) {
+    diagnosticRecord(DiagnosticType::UpdaterSelect, DiagnosticOutcome::Error, DiagnosticCode::Invalid);
     fallback();
     retry("Invalid deployment; retrying.");
   }
   DeploymentIdentity next{deployment["id"].as<uint64_t>(), deployment["image_uploaded_at"].as<uint64_t>()};
-  diagnosticRecord(DiagnosticType::UpdaterSelect, DiagnosticOutcome::Ok);
   String config = deployment["config"].as<String>();
   if (!next.id || config.length() > maxDeploymentConfig) {
+    diagnosticRecord(DiagnosticType::UpdaterSelect, DiagnosticOutcome::Error, DiagnosticCode::Invalid);
     fallback();
     retry("Invalid configuration; retrying.");
   }
+  diagnosticRecord(DiagnosticType::UpdaterSelect, DiagnosticOutcome::Ok);
 
   DeploymentAction action = deploymentAction(installed.identity, next);
   if (action == DeploymentAction::None) {
@@ -316,9 +322,11 @@ void setup() {
   }
 
   if (!stageDeployment(state, *pending, next, slot, config)) {
+    diagnosticRecord(DiagnosticType::Stage, DiagnosticOutcome::Error, DiagnosticCode::Storage);
     fallback();
     retry("Cannot stage deployment; retrying.");
   }
+  diagnosticRecord(DiagnosticType::Stage, DiagnosticOutcome::Ok);
   PendingStore store{state, *pending, installed};
   DeploymentCompletion result = completeDeployment(store);
   if (result == DeploymentCompletion::RecoveryRequired) {

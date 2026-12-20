@@ -154,34 +154,59 @@ inline void checkBaseSelection(const String& manager, BaseState& state) {
   HTTPClient request;
   request.setConnectTimeout(10000);
   request.setTimeout(15000);
-  if (!request.begin(client, manager + "/api/base/selection")) return;
+  if (!request.begin(client, manager + "/api/base/selection")) {
+    diagnosticRecord(DiagnosticType::UpdaterSelect, DiagnosticOutcome::Error, DiagnosticCode::Network);
+    return;
+  }
   int status = request.GET();
   DynamicJsonDocument data(1024);
   bool parsed = status == HTTP_CODE_OK && !deserializeJson(data, request.getStream());
   request.end();
+  if (status != HTTP_CODE_OK) {
+    diagnosticRecord(DiagnosticType::UpdaterSelect,
+        status == 404 ? DiagnosticOutcome::None : DiagnosticOutcome::Error,
+        status == 404 ? DiagnosticCode::Unavailable : status <= 0 ? DiagnosticCode::Network : DiagnosticCode::Http);
+    return;
+  }
+  auto invalid = []() {
+    diagnosticRecord(DiagnosticType::UpdaterSelect, DiagnosticOutcome::Error, DiagnosticCode::Invalid);
+  };
   if (!parsed || !data["id"].is<uint64_t>() || !data["version"].is<const char*>() ||
       !data["sha256"].is<const char*>() || !data["size"].is<size_t>() ||
-      strcmp(data["compatibility"] | "", "lilygo-base-v1") || strcmp(data["chip"] | "", "esp32s3")) return;
+      strcmp(data["compatibility"] | "", "lilygo-base-v1") || strcmp(data["chip"] | "", "esp32s3")) {
+    invalid(); return;
+  }
   const char* version = data["version"];
   const char* digest = data["sha256"];
   size_t size = data["size"].as<size_t>();
   uint64_t id = data["id"].as<uint64_t>();
-  if (!baseVersionValid(version) || strlen(digest) != 64 || !size || size > maxBaseImage) return;
+  if (!id || !baseVersionValid(version) || strlen(digest) != 64 || !size || size > maxBaseImage) {
+    invalid(); return;
+  }
   uint8_t hash[32];
   for (int i = 0; i < 32; ++i) {
     int high = baseHex(digest[2*i]), low = baseHex(digest[2*i+1]);
-    if (high < 0 || low < 0) return;
+    if (high < 0 || low < 0) { invalid(); return; }
     hash[i] = (high << 4) | low;
   }
+  diagnosticRecord(DiagnosticType::UpdaterSelect, DiagnosticOutcome::Ok);
   if (!baseMayInstall(&state, id, version, hash)) return;
   int slot = 1 - state.confirmed_slot;
   String url = manager + "/api/base/releases/" + version + "/firmware.bin";
-  diagnosticRecord(DiagnosticType::UpdaterSelect, DiagnosticOutcome::Ok);
   diagnosticRecord(DiagnosticType::DownloadStart);
   bool downloaded = false;
   if (!downloadBase(url, slot, size, hash, downloaded)) {
     if (!downloaded) diagnosticRecord(DiagnosticType::DownloadEnd, DiagnosticOutcome::Error, DiagnosticCode::Network);
     Serial.println("Base firmware download failed."); return;
   }
-  if (baseStage(&state, id, version, hash) && saveBaseState(state)) ESP.restart();
+  if (!baseStage(&state, id, version, hash)) {
+    diagnosticRecord(DiagnosticType::Stage, DiagnosticOutcome::Error, DiagnosticCode::Invalid);
+    return;
+  }
+  if (!saveBaseState(state)) {
+    diagnosticRecord(DiagnosticType::Stage, DiagnosticOutcome::Error, DiagnosticCode::Storage);
+    return;
+  }
+  diagnosticRecord(DiagnosticType::Stage, DiagnosticOutcome::Ok);
+  ESP.restart();
 }
