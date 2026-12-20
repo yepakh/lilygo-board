@@ -5,13 +5,12 @@
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
 #include <Preferences.h>
-#include <WebServer.h>
-#include <qrcode.h>
 #include "utilities.h"
 #include "roots.h"
 #include "display.h"
 #include "manager_config.h"
 #include "settings_storage.h"
+#include <LilyGoSetup.h>
 
 constexpr int maxDepartures = 6;
 RTC_DATA_ATTR int stop = 0;
@@ -19,6 +18,7 @@ RTC_DATA_ATTR int lastChannel = 0;
 RTC_DATA_ATTR time_t forecastAt = 0;
 RTC_DATA_ATTR int degrees, rain, weatherCode;
 Preferences prefs;
+ConnectionSettings connection{};
 DynamicJsonDocument dashboardSettings(3072);
 
 struct DashboardSettingsStore {
@@ -38,7 +38,8 @@ struct DashboardSettingsStore {
 
 void loadDashboardSettings() {
   DashboardSettingsStore store;
-  String record = prefs.getString(store.key(store.activeSlot()), "");
+  String record = readSetupDashboard(prefs);
+  if (!record.length()) record = prefs.getString(store.key(store.activeSlot()), "");
   dashboardSettings.clear();
   if (record.length() && deserializeJson(dashboardSettings, record)) dashboardSettings.clear();
 }
@@ -205,26 +206,6 @@ void render(int battery) {
   for (int dot : {275,656}) epd_fill_circle(dot,H-36,4,0,page);
   showPage();
 }
-// The ESP32 encoder calls this synchronously for each setup code.
-int qrCenter;
-void drawSetupCode(esp_qrcode_handle_t code) {
-  int size = esp_qrcode_get_size(code);
-  int scale = 270 / size;
-  int half = size * scale / 2;
-  for (int y = 0; y < size; ++y)
-    for (int x = 0; x < size; ++x)
-      if (esp_qrcode_get_module(code, x, y))
-        epd_fill_rect(qrCenter-half+x*scale, H/2-half+y*scale, scale, scale, 0, page);
-}
-
-String formValue(String value) {
-  value.replace("&","&amp;");
-  value.replace("\"","&quot;");
-  value.replace("<","&lt;");
-  value.replace(">","&gt;");
-  return value;
-}
-
 // The touch connector is on the always-on supply. Only command a verified
 // GT911, since some T5 boards have no touch panel or another I2C device.
 void sleepTouch() {
@@ -295,93 +276,54 @@ void sleepUntilButton(bool acceptPresses) {
   esp_deep_sleep_start();
 }
 
+bool prepareDashboardSetup(WebServer& server, String& record) {
+  for (auto k : {"a","b","lat","lon"}) if (!server.arg(k).length()) return false;
+  DynamicJsonDocument updated(3072);
+  updated["app"] = "dashboard";
+  const char* fields[] = {"lat", "lon", "a", "pa", "b", "pb"};
+  const char* names[] = {"latitude", "longitude", "stop_1_id", "stop_1_platform", "stop_2_id", "stop_2_platform"};
+  const char* values[6];
+  String input[6];
+  for (int i = 0; i < 6; ++i) {
+    input[i] = server.arg(fields[i]);
+    values[i] = input[i].c_str();
+    updated[names[i]] = input[i];
+  }
+  if (!validDashboardSetup(values)) return false;
+  record = "";
+  return !updated.overflowed() && serializeJson(updated, record);
+}
+
+bool setupReleased = false, setupPressed = false;
+bool dashboardSetupExit() {
+  if (!connection.ssid[0]) return false;
+  bool pressed = !digitalRead(0) || !digitalRead(BUTTON_1);
+  if (!pressed) {
+    if (setupReleased && setupPressed) return true;
+    setupReleased = true;
+  } else if (setupReleased) setupPressed = true;
+  return false;
+}
+
 void configureBoard() {
   detachInterrupt(BUTTON_1);
-  WiFi.disconnect();
-  memset(page,255,W*H/2);
-  char pass[13];
-  snprintf(pass,sizeof pass,"%08X%04X",esp_random(),esp_random() & 65535);
-  WiFi.mode(WIFI_AP);
-  WiFi.softAP("LilyGo-Setup", pass);
-  esp_qrcode_config_t qr = ESP_QRCODE_CONFIG_DEFAULT();
-  qr.display_func = drawSetupCode;
-  qr.qrcode_ecc_level = ESP_QRCODE_ECC_MED;
-  qrCenter = W/4;
-  String wifiCode = "WIFI:T:WPA;S:LilyGo-Setup;P:" + String(pass) + ";;";
-  esp_qrcode_generate(&qr, wifiCode.c_str());
-  qrCenter = W*3/4;
-  esp_qrcode_generate(&qr, "http://192.168.4.1/");
-  epd_draw_vline(W/2, 32, H-64, 0, page);
-  label(W/4,72,"1. Join Wi-Fi",100,1);
-  label(W*3/4,72,"2. Open setup",100,1);
-  label(W/4,467,"LilyGo-Setup",76,1);
-  label(W/4,508,("Password: "+String(pass)).c_str(),64,1);
-  label(W*3/4,467,"http://192.168.4.1",76,1);
-  label(W*3/4,508,"Stay on LilyGo-Setup",64,1);
-  showPage();
-  WebServer server(80);
-  unsigned long lastActivity = millis();
-  server.on("/",HTTP_GET,[&](){
-    lastActivity = millis();
-    String html = R"HTML(<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
-<style>body{font:17px system-ui;max-width:430px;margin:2em auto;padding:0 16px}input,button{box-sizing:border-box;display:block;width:100%;padding:10px;font:inherit;margin:5px 0 16px}button{background:#123a38;color:white;border:0}</style>
-<h2>LilyGo dashboard</h2><form method=post action=/save>
-2.4 GHz Wi-Fi name<input name=ssid value="@ssid@" required maxlength=32>
-Password (leave blank to keep saved password)<input name=pass type=password maxlength=63>
-<h3>Stops and weather</h3>First VVO stop ID<input value="@a@" name=a required pattern="[0-9]+" inputmode=numeric>
+  setupReleased = setupPressed = false;
+  String fields = R"HTML(<h3>Stops and weather</h3>First VVO stop ID<input value="@a@" name=a required pattern="[0-9]+" inputmode=numeric>
 Platform (optional)<input name=pa value="@pa@">
 Second VVO stop ID<input value="@b@" name=b required pattern="[0-9]+" inputmode=numeric>
 Platform (optional)<input name=pb value="@pb@">
 Weather latitude<input name=lat type=number step=any required min=-90 max=90 value="@lat@">
 Weather longitude<input name=lon type=number step=any required min=-180 max=180 value="@lon@">
-<button>Save and restart</button></form>Weather by Open-Meteo. Coordinates default to Dresden.)HTML";
-    for (auto k : {"a","b","pa","pb","lat","lon","ssid"}) {
-      String fallback = !strcmp(k,"lat") ? "51.05" : !strcmp(k,"lon") ? "13.74" : "";
-      html.replace("@"+String(k)+"@",formValue(dashboardSetting(k,fallback)));
-    }
-    server.send(200,"text/html",html);
-  });
-  server.on("/save",HTTP_POST,[&](){
-    lastActivity = millis();
-    for (auto k : {"ssid","a","b","lat","lon"}) {
-      if (!server.arg(k).length()) { server.send(400,"text/plain","Missing field"); return; }
-    }
-    DynamicJsonDocument updated(3072);
-    updated["app"] = "dashboard";
-    const char* fields[] = {"lat", "lon", "a", "pa", "b", "pb"};
-    const char* names[] = {"latitude", "longitude", "stop_1_id", "stop_1_platform", "stop_2_id", "stop_2_platform"};
-    for (int i = 0; i < 6; ++i) updated[names[i]] = server.arg(fields[i]);
-    String record;
-    if (updated.overflowed() || !serializeJson(updated, record)) { server.send(400,"text/plain","Invalid settings"); return; }
-    DashboardSettingsStore store;
-    if (!stageDashboardSettings(store, record.c_str())) { server.send(500,"text/plain","Could not save settings"); return; }
-    loadDashboardSettings();
-    if (server.arg("pass").length() || server.arg("ssid") != prefs.getString("ssid"))
-      prefs.putString("pass",server.arg("pass"));
-    prefs.putString("ssid",server.arg("ssid"));
-    server.send(200,"text/plain","Saved. The board will restart.");
-    delay(700);
-    ESP.restart();
-  });
-  server.begin();
-  constexpr unsigned long setupTimeout = 5UL * 60 * 1000;
-  bool released = false;
-  bool configured = prefs.getString("ssid").length() > 0;
-  while (millis() - lastActivity < setupTimeout) {
-    server.handleClient();
-    bool pressed = !digitalRead(0) || !digitalRead(BUTTON_1);
-    if (!pressed) released = true;
-    if (released && pressed && configured) {
-      while ((!digitalRead(0) || !digitalRead(BUTTON_1)) && millis()-lastActivity < setupTimeout) delay(10);
-      if (digitalRead(0) && digitalRead(BUTTON_1)) ESP.restart();
-    }
-    delay(10);
+<p>Weather by Open-Meteo. Coordinates default to Dresden.</p>)HTML";
+  for (auto k : {"a","b","pa","pb","lat","lon"}) {
+    String fallback = !strcmp(k,"lat") ? "51.05" : !strcmp(k,"lon") ? "13.74" : "";
+    fields.replace("@"+String(k)+"@", setupHtmlValue(dashboardSetting(k,fallback)));
   }
-  server.stop();
-  WiFi.mode(WIFI_OFF);
+  SetupResult result = runLilyGoSetup(prefs, fields, prepareDashboardSetup, dashboardSetupExit, false);
+  if (result == SetupResult::Saved || result == SetupResult::Exit) ESP.restart();
   // Remove expired credentials from the persistent e-paper image.
   memset(page,255,W*H/2);
-  label(W/2,240,"Setup timed out",100,1);
+  label(W/2,240,result == SetupResult::Failed ? "Setup failed" : "Setup timed out",100,1);
   label(W/2,320,"Hold the station button for setup",78,1);
   showPage();
   sleepUntilButton(false);
@@ -406,8 +348,7 @@ void applyManagerConfig() {
     incoming.end();
     return;
   }
-  DashboardSettingsStore store;
-  if (stageDashboardSettings(store, config.c_str())) {
+  if (saveSetup(prefs, readConnection(prefs), config.c_str())) {
     loadDashboardSettings();
     forecastAt = 0;
     incoming.remove("config");
@@ -437,6 +378,7 @@ void setup() {
     prefs.putString("pb","4");
     prefs.putBool("stops2026",true);
   }
+  connection = readConnection(prefs);
   loadDashboardSettings();
   applyManagerConfig();
   page = (uint8_t*)ps_malloc(W*H/2);
@@ -445,7 +387,7 @@ void setup() {
   memset(page,255,W*H/2);
   epd_init();
   pinMode(0,INPUT_PULLUP);
-  if (setupHeld || !prefs.getString("ssid").length()) configureBoard();
+  if (setupHeld || !connection.ssid[0]) configureBoard();
   switchRequested = (wakePins & (1ULL<<BUTTON_1)) || !digitalRead(BUTTON_1);
   refreshRequested = wakePins & 1ULL;
   attachInterrupt(BUTTON_1,switchPressed,FALLING);
@@ -475,7 +417,7 @@ void setup() {
     unsigned long wifiStart = millis();
     WiFi.mode(WIFI_STA);
     // A channel hint changes scan order without pinning a specific router.
-    WiFi.begin(prefs.getString("ssid").c_str(),prefs.getString("pass").c_str(),lastChannel);
+    WiFi.begin(connection.ssid,connection.password,lastChannel);
     unsigned long start = millis();
     while (WiFi.status()!=WL_CONNECTED && millis()-start<12000 && !switchRequested) delay(50);
     bool connected = WiFi.status()==WL_CONNECTED;

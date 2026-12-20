@@ -74,3 +74,5 @@ service/frontend-dist/
 
 frontend/test-results/
 frontend/playwright-report/
+
+libraries/LilyGoSetup/src/LilyGoSetupLocal.h
