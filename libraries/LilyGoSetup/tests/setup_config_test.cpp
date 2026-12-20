@@ -1,4 +1,5 @@
 #include "../src/LilyGoSetupConfig.h"
+#include "../src/DeploymentPolicy.h"
 #include <assert.h>
 #include <initializer_list>
 
@@ -118,5 +119,13 @@ int main() {
   assert(!strcmp(store.value.password, target.password));
   int writes = store.writes;
   assert(syncLegacyWifi(store, target) && store.writes == writes);
+  // A changed shared setup must reach legacy apps even if the deployment is
+  // unchanged or the manager is offline.
+  FakeLegacy unchanged;
+  unchanged.value = legacy;
+  assert(deploymentAction({12, 1000}, {12, 1000}) == DeploymentAction::None);
+  assert(syncLegacyWifi(unchanged, target));
+  assert(!strcmp(unchanged.value.ssid, target.ssid));
+  assert(!strcmp(unchanged.value.password, target.password));
   return 0;
 }

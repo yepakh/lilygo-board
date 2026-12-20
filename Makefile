@@ -38,3 +38,9 @@ test-wifi-setup:
 .PHONY: test-updater-flow
 test-updater-flow:
 	python libraries/LilyGoSetup/tests/updater_flow_test.py
+
+.PHONY: test-deployment
+test-deployment:
+	mkdir -p build/tests
+	$(CXX) -std=c++11 -Wall -Wextra -Werror libraries/LilyGoSetup/tests/deployment_policy_test.cpp -o build/tests/deployment-policy-test
+	./build/tests/deployment-policy-test

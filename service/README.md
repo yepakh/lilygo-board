@@ -42,6 +42,22 @@ Firmware names are case-sensitive and unique. Saving an existing name replaces i
 - `GET /api/deployment` returns the active deployment ID and configuration, or HTTP 404 when none is active. `GET /api/deployments/<id>/firmware.bin` returns its image.
 - `GET /api/deployment/status` returns `id`, `firmware_name` and `firmware_name_source`. All are null when no deployment is active. New deployments save the name with source `confirmed`, so it survives library replacement or deletion. For legacy active deployments, a unique current image match is marked `inferred` and shown as a possible match. Missing or ambiguous matches have null names and sources. Names saved before provenance was recorded are also marked `inferred`. The status identifies the deployment selected on the service and does not confirm installation on a board.
 
+Firmware listings and `GET /api/deployment` include `image_uploaded_at`, a
+server-issued Unix timestamp in milliseconds. Each binary upload advances the
+persisted timestamp, even if the server clock moves backwards. Metadata-only
+updates retain it. Legacy images have timestamp 0 when their upload time is
+unknown. Deployment IDs identify immutable snapshots and change when a
+configuration is applied or the selected entry receives a binary upload.
+
+Uploading a binary to the selected library entry immediately creates a new
+active snapshot with the new image and the exact previously applied rendered
+configuration. Editing its template, defaults or description alone leaves the
+active deployment unchanged. Uploading another entry leaves it unchanged too.
+Deleting and recreating an entry does not reconnect it to an old deployment.
+Legacy snapshots are linked to an entry only when their confirmed name and
+image match during migration; inferred or unmatched snapshots remain usable
+until an entry is explicitly applied.
+
 ## Upload a manifest
 
 Run `python service/upload_manifest.py apps/Dashboard/firmware.json --server http://localhost:8081` after building the application. Each JSON manifest contains `name`, `binary`, `config_template` and `preview` paths relative to the manifest. Preview images are PNG files up to 1 MiB. The BusScheduler preview is illustrative because the simulator currently supports only Dashboard. Dashboard reads latitude, longitude, and both stop IDs and platforms from the manager configuration once at startup. Wi-Fi credentials remain in the board setup. BusScheduler does not yet read manager configuration and requires build-time Wi-Fi and stop settings in its private `secrets.h`.

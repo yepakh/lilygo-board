@@ -78,6 +78,31 @@ def init_db(path):
         if migrate_source:
             # Existing names may have been inferred from an image match.
             db.execute("UPDATE deployments SET firmware_name_source='inferred' WHERE firmware_name IS NOT NULL")
+        if 'entry_key' not in columns:
+            db.execute('ALTER TABLE firmware ADD COLUMN entry_key TEXT')
+        if 'image_uploaded_at' not in columns:
+            db.execute('ALTER TABLE firmware ADD COLUMN image_uploaded_at INTEGER NOT NULL DEFAULT 0')
+        for (firmware_id,) in db.execute(
+                "SELECT id FROM firmware WHERE entry_key IS NULL OR entry_key=''").fetchall():
+            db.execute('UPDATE firmware SET entry_key=? WHERE id=?', (uuid.uuid4().hex, firmware_id))
+        db.execute('CREATE UNIQUE INDEX IF NOT EXISTS firmware_unique_entry_key ON firmware(entry_key)')
+        if 'image_uploaded_at' not in deployment_columns:
+            db.execute('ALTER TABLE deployments ADD COLUMN image_uploaded_at INTEGER NOT NULL DEFAULT 0')
+        if 'entry_key' not in deployment_columns:
+            db.execute('ALTER TABLE deployments ADD COLUMN entry_key TEXT')
+            # Link only confirmed names with matching images. Never infer identity
+            # again on subsequent restarts, including after deletion or ID reuse.
+            db.execute("""UPDATE deployments
+                          SET entry_key=(SELECT entry_key FROM firmware
+                                         WHERE name=deployments.firmware_name AND image=deployments.image)
+                          WHERE firmware_name_source='confirmed'""")
+        db.execute('CREATE TABLE IF NOT EXISTS upload_clock '
+                   '(singleton INTEGER PRIMARY KEY CHECK(singleton=1), last_timestamp INTEGER NOT NULL)')
+        db.execute('INSERT OR IGNORE INTO upload_clock VALUES (1, 0)')
+        db.execute("""UPDATE upload_clock SET last_timestamp=MAX(last_timestamp,
+                      COALESCE((SELECT MAX(image_uploaded_at) FROM firmware), 0),
+                      COALESCE((SELECT MAX(image_uploaded_at) FROM deployments), 0))
+                      WHERE singleton=1""")
         db.execute('CREATE UNIQUE INDEX IF NOT EXISTS firmware_unique_name ON firmware(name)')
         db.commit()
 
@@ -113,7 +138,7 @@ class Handler(BaseHTTPRequestHandler):
 
         with self.db() as db:
             if self.path == '/api/firmware':
-                rows = db.execute('SELECT id, name, template, description, default_values, last_values, revision, config_format, (preview IS NOT NULL) AS has_preview FROM firmware ORDER BY id DESC').fetchall()
+                rows = db.execute('SELECT id, name, template, description, default_values, last_values, revision, config_format, image_uploaded_at, (preview IS NOT NULL) AS has_preview FROM firmware ORDER BY id DESC').fetchall()
                 result = []
                 for row in rows:
                     item = dict(row)
@@ -132,7 +157,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, dict(row) if row else {
                     'id': None, 'firmware_name': None, 'firmware_name_source': None})
             if self.path == '/api/deployment':
-                row = db.execute('SELECT d.id, d.config FROM deployments d JOIN active a ON a.id=d.id').fetchone()
+                row = db.execute('SELECT d.id, d.config, d.image_uploaded_at FROM deployments d JOIN active a ON a.id=d.id').fetchone()
                 if row:
                     return self.reply(200, dict(row))
                 return self.reply(404, {'error': 'No firmware has been applied'})

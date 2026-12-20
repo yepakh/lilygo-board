@@ -47,6 +47,10 @@ X:arduino-cliarduino-cli.exe upload --port COM3 --fqbn esp32:esp32:esp32s3:CDCOn
 Check the actual port before uploading. Compilation and uploading may need access outside the sandbox. Never expose saved Wi-Fi credentials in logs or project files.
 
 
+## Permanent firmware updater
+
+See [bootloader installation and recovery](bootloader/README.md) for the one-time USB migration, compatible app requirements and physical-reset behavior.
+
 ## Building application binaries
 
 From the repository root, run `make Dashboard`, `make DashboardPreview`, `make BusScheduler`, or `make FirmwareUpdater`. Run `make` to build all four. Each app's binaries are exported to `build/firmware/<App>/` and intermediate files go to `build/cache/<App>/`. Use the `<App>.ino.bin` application image for the firmware manager.
@@ -67,3 +71,5 @@ Run `make test-wifi-setup` to test connection validation and credential compatib
 
 
 Run `make test-updater-flow` to check updater screen transitions and HTTP diagnostics with a host C++ compiler and Python.
+
+Run make test-deployment to check boot decisions, deployment selection and transaction recovery with a host C++ compiler.
