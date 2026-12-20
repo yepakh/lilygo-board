@@ -1,6 +1,7 @@
 #include <cassert>
 #include <cstring>
 #include <string>
+#include <cstdio>
 #include "../daily_transit.h"
 
 struct Store {
@@ -13,7 +14,33 @@ struct Store {
   bool setActive(unsigned char slot) { active = slot; return true; }
 };
 
+static void boundedSearch() {
+  for (int matches : {0, 2}) {
+    DailyTransit transit{};
+    int64_t cursor = 1800000000;
+    for (int page = 0; page < dailyMaxPages; ++page) {
+      char json[512];
+      // Only the first two pages contain a matching departure in this scenario.
+      const char* line = page < matches ? "66" : "9";
+      snprintf(json, sizeof json,
+        R"({"Name":"Stop","Departures":[{"LineName":"%s","Platform":{"Name":"1"},"ScheduledTime":"/Date(%lld000)/"}]})",
+        line, (long long)cursor);
+      DynamicJsonDocument doc(1024);
+      assert(!deserializeJson(doc, json));
+      DailyPageResult parsed = parseDailyPage(doc.as<JsonObjectConst>(), defaultDailySettings(), cursor, transit);
+      DailyPageAction action = dailyPageAction(parsed, transit.count, 1, cursor, page);
+      if (page + 1 == dailyMaxPages)
+        assert(action == (matches ? DailyPageAction::Complete : DailyPageAction::Failed));
+      else assert(action == DailyPageAction::Continue);
+      cursor = parsed.latest + 1;
+    }
+    assert(transit.count == matches);
+    assert(dailyPageAction({false, 0}, transit.count, 1, cursor, 7) == DailyPageAction::Failed);
+  }
+}
+
 int main() {
+  boundedSearch();
   DailySettings settings = defaultDailySettings();
   DailySettings original = settings;
   assert(parseDailySettings(R"({"app":"daily-dashboard","stop_id":"123","platform":"2","line":"66","location":"Berlin","latitude":"52.5","longitude":"13.4","refresh_time":"23:59"})", settings));
@@ -47,7 +74,8 @@ int main() {
   assert(dailyPageAction({true, 1800000000}, 6, 8, 1800000000, 0) == DailyPageAction::Complete);
   assert(dailyPageAction({true, 0}, 0, 0, 1800000000, 0) == DailyPageAction::Complete);
   assert(dailyPageAction({true, 0}, 2, 8, 1800000000, 0) == DailyPageAction::Failed);
-  assert(dailyPageAction({true, 1800000001}, 2, 8, 1800000000, 7) == DailyPageAction::Failed);
+  assert(dailyPageAction({true, 1800000001}, 2, 8, 1800000000, 7) == DailyPageAction::Complete);
+  assert(dailyPageAction({true, 1800000001}, 0, 8, 1800000000, 7) == DailyPageAction::Failed);
   assert(dailyPageAction({false, 0}, 0, 0, 1800000000, 0) == DailyPageAction::Failed);
 
   const char* saved = R"({"app":"daily-dashboard","stop_id":"123","platform":"2","line":"66","location":"Berlin","latitude":"52.5","longitude":"13.4","refresh_time":"23:59"})";

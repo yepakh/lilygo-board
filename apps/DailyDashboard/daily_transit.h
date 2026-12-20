@@ -69,7 +69,9 @@ inline DailyPageAction dailyPageAction(DailyPageResult result, int count, size_t
                                        int64_t cursor, int page) {
   if (!result.valid) return DailyPageAction::Failed;
   if (count == dailyDepartureCount || !rows) return DailyPageAction::Complete;
-  if (result.latest < cursor || page + 1 >= dailyMaxPages) return DailyPageAction::Failed;
+  if (result.latest < cursor) return DailyPageAction::Failed;
+  if (page + 1 >= dailyMaxPages)
+    return count > 0 ? DailyPageAction::Complete : DailyPageAction::Failed;
   return DailyPageAction::Continue;
 }
 

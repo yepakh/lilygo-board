@@ -139,6 +139,11 @@ class BoardSimulator:
         pixels = bytearray(960*540)
         pixels[0::2] = bytes((x & 15)*17 for x in packed)
         pixels[1::2] = bytes((x >> 4)*17 for x in packed)
+        self.show_grayscale(pixels)
+
+    def show_grayscale(self, pixels):
+        if len(pixels) != 960*540:
+            raise ValueError("Expected a complete 960x540 grayscale image")
         self.image = tk.PhotoImage(data=b"P5\n960 540\n255\n" + bytes(pixels), format="PPM")
         self.screen.configure(image=self.image)
 
@@ -158,7 +163,7 @@ class BoardSimulator:
                 views = [self.transit_view.get(), self.daily_weather_view.get()]
                 if self.offline.get():
                     views = ["Saved" if view == "Fresh" else view for view in views]
-                self.show_pixels(daily_sample.draw(self.lib, self.daily_data, *views))
+                self.show_grayscale(daily_sample.draw(self.lib, self.daily_data, *views))
                 return
             if self.app == "Weather":
                 self.refresh_weather()

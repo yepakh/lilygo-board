@@ -1,14 +1,34 @@
 import copy
 import ctypes
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock, patch
 
 import daily_sample
+import main
 
 DLL = Path(__file__).resolve().parent / "dashboard.dll"
 
 
 class DailyTests(unittest.TestCase):
+    @unittest.skipUnless(DLL.exists(), "Build the native renderer with python simulator/build.py")
+    def test_daily_refresh_passes_full_grayscale_image_to_tk(self):
+        board = main.BoardSimulator.__new__(main.BoardSimulator)
+        board.app = "Daily"
+        board.lib = ctypes.CDLL(str(DLL))
+        board.daily_data = copy.deepcopy(daily_sample.DEFAULT)
+        board.transit_view = SimpleNamespace(get=lambda: "Fresh")
+        board.daily_weather_view = SimpleNamespace(get=lambda: "Fresh")
+        board.offline = SimpleNamespace(get=lambda: False)
+        board.screen = Mock()
+        expected = daily_sample.draw(board.lib, board.daily_data)
+        with patch.object(main.tk, "PhotoImage") as image:
+            board.refresh()
+        actual = image.call_args.kwargs["data"]
+        self.assertTrue(actual == b"P5\n960 540\n255\n" + expected,
+                        "Tk must receive the full grayscale renderer output")
+
     def test_sample_validation(self):
         data = copy.deepcopy(daily_sample.DEFAULT)
         daily_sample.validate(data)
