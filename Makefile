@@ -50,6 +50,8 @@ test-base-firmware:
 	mkdir -p build/tests
 	$(CXX) -std=c++11 -Wall -Wextra -Werror libraries/LilyGoSetup/tests/base_firmware_policy_test.cpp -o build/tests/base-firmware-test
 	./build/tests/base-firmware-test
+	python bootloader/tests/base_boot_test.py
+	python libraries/LilyGoSetup/tests/updater_base_flow_test.py
 
 .PHONY: test-bus-scheduler
 ARDUINOJSON_DIR ?= $(HOME)/Documents/Arduino/libraries/ArduinoJson/src

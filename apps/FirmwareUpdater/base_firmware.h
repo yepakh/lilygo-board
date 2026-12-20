@@ -161,7 +161,7 @@ inline void checkBaseSelection(const String& manager, BaseState& state) {
     if (high < 0 || low < 0) return;
     hash[i] = (high << 4) | low;
   }
-  if (!baseMayInstall(&state, id, hash)) return;
+  if (!baseMayInstall(&state, id, version, hash)) return;
   int slot = 1 - state.confirmed_slot;
   String url = manager + "/api/base/releases/" + version + "/firmware.bin";
   if (!downloadBase(url, slot, size, hash)) { Serial.println("Base firmware download failed."); return; }

@@ -5,6 +5,22 @@
 #include <stdint.h>
 #include <string.h>
 
+// FiraSans advances for allowed version characters are at most 35 pixels.
+// Keep each unscaled line within the 960-pixel rendering strip.
+constexpr size_t setupVersionLineLength = 24;
+inline void splitSetupVersion(const char* version, char (&first)[25], char (&second)[25]) {
+  size_t length = version ? strlen(version) : 0;
+  size_t count = length < setupVersionLineLength ? length : setupVersionLineLength;
+  memset(first, 0, sizeof first);
+  memset(second, 0, sizeof second);
+  if (count) memcpy(first, version, count);
+  if (length > count) {
+    size_t rest = length - count;
+    if (rest > setupVersionLineLength) rest = setupVersionLineLength;
+    memcpy(second, version + count, rest);
+  }
+}
+
 // The updater uses WiFiClient, so accept HTTP service origins only.
 inline bool validServiceUrl(const char* url) {
   if (!url || strncmp(url, "http://", 7) != 0 || strlen(url) > 160) return false;

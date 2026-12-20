@@ -73,6 +73,7 @@ class BaseFirmwareTests(unittest.TestCase):
         self.assertIsNone(json.loads(self.request('/api/base/status')[1])['selection'])
         self.assertEqual(self.request('/api/base/releases/1.0/firmware.bin'), (200, image))
         self.assertEqual(self.upload('0.9', updater_image(b'older'))[0], 201)
+        self.assertEqual(self.upload('1.1', image)[0], 201)
         first = json.loads(self.request('/api/base/selection', {'version': '1.0'})[1])
         second = json.loads(self.request('/api/base/selection', {'version': '1.0'})[1])
         self.assertGreater(second['id'], first['id'])
@@ -81,6 +82,10 @@ class BaseFirmwareTests(unittest.TestCase):
         self.assertEqual(status['size'], len(image))
         self.assertEqual(status['compatibility'], 'lilygo-base-v1')
         self.assertEqual(status['chip'], 'esp32s3')
+        self.assertEqual(self.request('/api/base/selection', {'version': '1.1'})[0], 201)
+        alias = json.loads(self.request('/api/base/status')[1])['selection']
+        self.assertEqual(alias['version'], '1.1')
+        self.assertEqual(alias['sha256'], status['sha256'])
         self.assertEqual(self.request('/api/base/selection', {'version': '0.9'})[0], 201)
         self.assertEqual(self.request('/api/base/selection', method='DELETE')[0], 200)
         self.assertIsNone(json.loads(self.request('/api/base/status')[1])['selection'])

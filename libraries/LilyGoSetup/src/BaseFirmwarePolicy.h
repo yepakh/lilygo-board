@@ -66,12 +66,13 @@ static inline void baseSetId(uint32_t out[2], uint64_t id) {
 static inline bool baseSameId(const uint32_t stored[2], uint64_t id) {
   return stored[0] == (uint32_t)id && stored[1] == (uint32_t)(id >> 32);
 }
-static inline bool baseMayInstall(const BaseState* state, uint64_t id, const uint8_t hash[32]) {
-  return id && state->phase == BASE_IDLE && memcmp(state->confirmed_hash, hash, 32) != 0 &&
+static inline bool baseMayInstall(const BaseState* state, uint64_t id, const char* version, const uint8_t hash[32]) {
+  return id && version && *version && state->phase == BASE_IDLE &&
+      (memcmp(state->confirmed_hash, hash, 32) != 0 || strcmp(state->confirmed_version, version) != 0) &&
       !(baseSameId(state->rejected, id) && memcmp(state->rejected_hash, hash, 32) == 0);
 }
 static inline bool baseStage(BaseState* state, uint64_t id, const char* version, const uint8_t hash[32]) {
-  if (!baseMayInstall(state, id, hash) || !version || !*version || strlen(version) >= BASE_VERSION_BYTES) return false;
+  if (!baseMayInstall(state, id, version, hash) || strlen(version) >= BASE_VERSION_BYTES) return false;
   state->candidate_slot = 1 - state->confirmed_slot;
   memset(state->candidate_version, 0, sizeof state->candidate_version);
   memcpy(state->candidate_version, version, strlen(version));

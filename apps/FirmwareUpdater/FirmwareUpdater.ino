@@ -228,12 +228,6 @@ void setup() {
     ESP.restart();
     return;
   }
-  if (recoveredDeployment) {
-    state.end();
-    startInstalled(installed);
-    retry("Cannot start installed firmware.");
-  }
-
   auto fallback = [&]() {
     state.end();
     startInstalled(installed);
@@ -249,6 +243,10 @@ void setup() {
   }
   if (manager.endsWith("/")) manager.remove(manager.length()-1);
   checkBaseSelection(manager, base);
+  if (recoveredDeployment) {
+    fallback();
+    retry("Cannot start installed firmware.");
+  }
 
   WiFiClient client;
   HTTPClient request;
