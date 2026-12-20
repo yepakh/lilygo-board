@@ -109,7 +109,7 @@ class BoardSimulator:
         choice = ttk.Combobox(controls, textvariable=self.app_choice, values=("Transit", "Weather", "Daily"), state="readonly", width=9)
         choice.pack(side="left", padx=5)
         choice.bind("<<ComboboxSelected>>", self.select_app)
-        for name in ("BOOT", "GPIO21", "RESET"):
+        for name in ("GPIO21", "BOOT", "RESET"):
             b = ttk.Button(controls, text=name); b.pack(side="left", padx=5)
             b.bind("<ButtonPress-1>", lambda e,n=name: self.press(n))
             b.bind("<ButtonRelease-1>", lambda e,n=name: self.release(n))
@@ -126,13 +126,18 @@ class BoardSimulator:
             choice.pack(side="left", padx=4)
             choice.bind("<<ComboboxSelected>>", lambda e: self.refresh())
         ttk.Button(controls, text="Edit sample data", command=self.edit).pack(side="left")
-        self.status = tk.StringVar(value="Deep sleep — image retained. Hold GPIO21 for settings.")
+        self.status = tk.StringVar(value=self.sleep_status())
         ttk.Label(root, textvariable=self.status).pack(pady=8)
         self.refresh()
 
     def select_app(self, event=None):
         self.app = self.app_choice.get()
+        self.status.set(self.sleep_status())
         self.refresh()
+
+    def sleep_status(self):
+        button = "BOOT" if self.app == "Daily" else "GPIO21"
+        return f"Deep sleep — image retained. Hold {button} for settings."
 
     def show_pixels(self, ptr):
         packed = ctypes.string_at(ptr, 960*540//2)
@@ -179,7 +184,7 @@ class BoardSimulator:
             messagebox.showerror("Simulator error", str(exc)); raise
 
     def press(self, name):
-        if name == "GPIO21":
+        if name == ("BOOT" if self.app == "Daily" else "GPIO21"):
             self.held = False
             self.timer = self.root.after(2000, self.hold)
     def hold(self):
@@ -189,14 +194,20 @@ class BoardSimulator:
             return
         self.edit()
     def release(self, name):
-        if name == "GPIO21":
+        if self.app == "Daily" and name == "BOOT":
             self.root.after_cancel(self.timer)
-            if self.held: return
-            if self.app == "Transit": self.stop ^= 1
-            if self.app == "Daily": return
+            if not self.held:
+                self.daily_screen = 0  # Daily currently has one screen.
+            self.status.set(self.sleep_status())
+            return
+        if name == "GPIO21":
+            if self.app != "Daily":
+                self.root.after_cancel(self.timer)
+                if self.held: return
+                if self.app == "Transit": self.stop ^= 1
         elif name == "RESET": self.stop = 0
         self.refresh()
-        self.status.set("Deep sleep — image retained. Hold GPIO21 for settings.")
+        self.status.set(self.sleep_status())
     def edit(self):
         dialog = tk.Toplevel(self.root); dialog.title("Sample data (JSON)")
         text = tk.Text(dialog, width=80, height=28); text.pack(fill="both", expand=True)

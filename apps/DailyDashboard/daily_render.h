@@ -111,7 +111,7 @@ inline void renderDaily(const DailySettings& settings, const DailyTransit* trans
   dailyFitted(351, 96, settings.line, 76, 52, 1, true);
   if (!transit || transitView == DailySource::Unavailable) {
     dailyFitted(206, 226, "Transit unavailable", 73, 350, 1, true);
-    dailyFitted(206, 259, "Refresh with BOOT", 50, 350, 1);
+    dailyFitted(206, 259, "Refresh with left button", 50, 350, 1);
   } else if (!transit->count) {
     dailyFitted(206, 226, "No departures", 73, 350, 1, true);
   } else {
@@ -145,7 +145,7 @@ inline void renderDaily(const DailySettings& settings, const DailyTransit* trans
   }
   if (!weather || weatherView == DailySource::Unavailable) {
     dailyFitted(685, 230, "Weather unavailable", 80, 460, 1, true);
-    dailyFitted(685, 270, "Refresh with BOOT", 55, 460, 1);
+    dailyFitted(685, 270, "Refresh with left button", 55, 460, 1);
     return;
   }
   drawWeatherIcon(469, 133, 140, weather->current.code, weather->current.daylight);

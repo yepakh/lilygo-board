@@ -2,9 +2,11 @@
 
 The board shows six scheduled departures for one stop, platform and line,
 compact Open-Meteo weather, and a built-in daily phrase. Nonzero signed
-departure offsets are snapshots from the last VVO response. BOOT refreshes both
-sources. A short GPIO21 press cycles the screen index without refreshing.
-Hold GPIO21 for two seconds to open Wi-Fi setup. RST returns to the updater.
+departure offsets are snapshots from the last VVO response. Facing the screen,
+the left button (GPIO21) refreshes both sources. A short press of the middle
+button (BOOT/GPIO0) cycles the screen index without refreshing. There is one
+screen today, so the image stays unchanged. Hold the middle button for two
+seconds and release it to open Wi-Fi setup. The right button (RST) resets the board.
 
 The Firmware Manager template supplies the stop ID, platform, exact line,
 weather label and coordinates, and a Berlin-local `HH:MM` refresh time.

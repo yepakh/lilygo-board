@@ -6,7 +6,7 @@ Want to create your own dashboard with Codex? Start with the [dashboard factory 
 
 LILYGO T5-4.7-S3, ESP32-S3 with 16 MB flash, 8 MB OPI PSRAM and a 960 × 540 grayscale e-paper panel.
 
-In Dashboard and BusScheduler, GPIO21 switches stops and BOOT (GPIO0) wakes and refreshes the board. Hold GPIO21 for two seconds in Dashboard, Weather Dashboard or Daily Dashboard to open Wi-Fi setup, or hold it during updater startup. RST resets the board. GPIO0 is also the display driver's shift-register strobe. The display routine switches it to output while drawing and back to input afterwards. Do not attach a BOOT interrupt while the display is active.
+In Dashboard and BusScheduler, GPIO21 switches stops and BOOT (GPIO0) wakes and refreshes the board. Hold GPIO21 for two seconds in Dashboard or Weather Dashboard to open Wi-Fi setup, or hold it during updater startup. In Daily Dashboard, the left button (GPIO21) refreshes and the middle button (BOOT/GPIO0) selects the screen. Hold the middle button for two seconds and release it to open Wi-Fi setup. RST resets the board. GPIO0 is also the display driver's shift-register strobe. The display routine switches it to output while drawing and back to input afterwards. Do not attach a BOOT interrupt while the display is active.
 
 The board sleeps between updates and may disappear from Windows serial ports. Weather Dashboard also wakes around 06:00 Europe/Berlin. Daily Dashboard wakes at its configured Berlin time. To enter upload mode, hold BOOT, press and release RST, then release BOOT.
 

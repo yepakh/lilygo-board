@@ -12,6 +12,21 @@ DLL = Path(__file__).resolve().parent / "dashboard.dll"
 
 
 class DailyTests(unittest.TestCase):
+    def test_physical_buttons_do_not_refresh_on_middle_press(self):
+        board = main.BoardSimulator.__new__(main.BoardSimulator)
+        board.app = "Daily"
+        board.root = Mock()
+        board.status = Mock()
+        board.refresh = Mock()
+        board.press("BOOT")
+        board.release("BOOT")
+        board.refresh.assert_not_called()
+        board.root.after.assert_called_once()
+        board.root.after_cancel.assert_called_once()
+        board.press("GPIO21")
+        board.release("GPIO21")
+        board.refresh.assert_called_once()
+
     @unittest.skipUnless(DLL.exists(), "Build the native renderer with python simulator/build.py")
     def test_daily_refresh_passes_full_grayscale_image_to_tk(self):
         board = main.BoardSimulator.__new__(main.BoardSimulator)

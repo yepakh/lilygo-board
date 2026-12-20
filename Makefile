@@ -83,6 +83,8 @@ test-weather-dashboard:
 .PHONY: test-daily-dashboard
 test-daily-dashboard:
 	mkdir -p build/tests
+	$(CXX) -std=c++11 -Wall -Wextra -Werror apps/DailyDashboard/tests/daily_buttons_test.cpp -o build/tests/daily-buttons-test
+	./build/tests/daily-buttons-test
 	$(CXX) -std=c++11 -Wall -Wextra -Werror -I libraries/LilyGoDashboard/src apps/DailyDashboard/tests/daily_schedule_test.cpp -o build/tests/daily-schedule-test
 	./build/tests/daily-schedule-test
 	$(CXX) -std=c++11 -Wall -Wextra -Werror -I libraries/LilyGoDashboard/src -I"$(ARDUINOJSON_DIR)" apps/DailyDashboard/tests/daily_transit_test.cpp -o build/tests/daily-transit-test

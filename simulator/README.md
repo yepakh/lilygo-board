@@ -16,8 +16,9 @@ with the board, while network, sleep and clock behavior require board tests.
 Start Daily directly with `python simulator/main.py --daily`. Select Fresh,
 Saved or Unavailable independently for transit and weather. Wi-Fi offline
 shows saved data where available. Edit sample data to test fewer departures,
-long names and extreme temperatures. GPIO21 short presses retain the single
-screen. A hold shows the Wi-Fi setup behavior in the simulator. The desktop
+long names and extreme temperatures. GPIO21 refreshes Daily. A short BOOT
+press retains the single screen. Holding BOOT shows the Wi-Fi setup behavior in
+the simulator. The desktop
 does not perform network requests or enter deep sleep.
 
 Generate the Daily preview with

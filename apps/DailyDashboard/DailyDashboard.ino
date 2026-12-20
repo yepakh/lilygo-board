@@ -6,6 +6,7 @@
 #include <LilyGoDiagnostics.h>
 #include "daily_render.h"
 #include "daily_fetch.h"
+#include "daily_buttons.h"
 
 Preferences sharedPrefs, dailyPrefs;
 ConnectionSettings connection{};
@@ -151,9 +152,13 @@ void sleepDaily(bool retryDisplay = false) {
 
 void setup() {
   esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
+  // Read the latched wake source before changing either RTC GPIO's mode.
+  uint64_t wakePins = cause == ESP_SLEEP_WAKEUP_EXT1 ? esp_sleep_get_ext1_wakeup_status() : 0;
+  DailyButtonAction action = dailyButtonAction(cause == ESP_SLEEP_WAKEUP_EXT1, wakePins);
   rtc_gpio_deinit(GPIO_NUM_21); rtc_gpio_deinit(GPIO_NUM_0);
   Serial.begin(115200);
-  diagnosticBegin(DiagnosticApp::Other, nullptr, "daily-1.0");
+  if (cause == ESP_SLEEP_WAKEUP_EXT1) Serial.printf("Daily EXT1 wake mask: 0x%llx\n", (unsigned long long)wakePins);
+  diagnosticBegin(DiagnosticApp::Other, nullptr, "daily-1.1");
   diagnosticRecord(DiagnosticType::AppStart);
   pinMode(BUTTON_1, INPUT_PULLUP); pinMode(0, INPUT_PULLUP);
   setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1); tzset();
@@ -177,25 +182,32 @@ void setup() {
       || (wakeKind == WakeScheduled && weatherClockValid(now) && wakeTarget > now))) {
     sleepDaily(); return;
   }
-  if (!weatherWaitForBoot([]() { return millis(); }, []() { return digitalRead(0) != LOW; }, []() { delay(10); })) {
-    sleepDaily(true); return;
-  }
-  bool stationWake = cause == ESP_SLEEP_WAKEUP_EXT1 && (esp_sleep_get_ext1_wakeup_status() & (1ULL << BUTTON_1));
-  bool bootWake = cause == ESP_SLEEP_WAKEUP_EXT1 && (esp_sleep_get_ext1_wakeup_status() & 1ULL);
-  page = (uint8_t*)ps_malloc(W*H/2); strip = (uint8_t*)ps_malloc(W*stripHeight/2);
-  if (!page || !strip) { sleepDaily(); return; }
-  memset(page, 255, W*H/2); epd_init(); pinMode(0, INPUT_PULLUP);
-  if (!connection.ssid[0] || (!timer && !stationWake && !bootWake && !digitalRead(BUTTON_1))) configureDailyBoard();
-  if (stationWake && !bootWake) {
+  if (action == DailyButtonAction::Unknown) { sleepDaily(); return; }
+  bool middleSetup = false;
+  if (action == DailyButtonAction::NextScreen) {
+    // GPIO0 is also the display strobe. Check for a hold before initializing
+    // the panel, and wait for release before opening setup.
     unsigned long held = millis();
-    while (!digitalRead(BUTTON_1) && millis() - held < 2000) delay(10);
-    if (!digitalRead(BUTTON_1)) configureDailyBoard();
-    else {
-      // The sole screen is retained without waking the network or panel.
+    while (!digitalRead(0) && millis() - held < 2000) delay(10);
+    if (digitalRead(0)) {
       screenIndex = dailyNextScreen(screenIndex);
       sleepDaily(); return;
     }
+    if (!weatherWaitForBoot([]() { return millis(); }, []() { return digitalRead(0) != LOW; }, []() { delay(10); })) {
+      sleepDaily(); return;
+    }
+    middleSetup = true;
   }
+  if (!weatherWaitForBoot([]() { return millis(); }, []() { return digitalRead(0) != LOW; }, []() { delay(10); })) {
+    sleepDaily(true); return;
+  }
+  page = (uint8_t*)ps_malloc(W*H/2); strip = (uint8_t*)ps_malloc(W*stripHeight/2);
+  if (!page || !strip) { sleepDaily(); return; }
+  memset(page, 255, W*H/2); epd_init(); pinMode(0, INPUT_PULLUP);
+  if (middleSetup) {
+    configureDailyBoard(); sleepDaily(); return;
+  }
+  if (!connection.ssid[0]) configureDailyBoard();
 
   WeatherSnapshot weather{}, freshWeather{};
   DailyTransit transit{}, freshTransit{};
