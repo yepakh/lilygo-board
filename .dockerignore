@@ -1,0 +1,22 @@
+# Only send files needed by the Dockerfile; exclude local settings and data.
+*
+!frontend/
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/index.html
+!frontend/vite.config.js
+!frontend/src/
+!frontend/src/**
+!service/
+!service/server.py
+!service/repository.py
+!service/configuration.py
+!service/base_firmware.py
+
+# Never send nested local configuration, keys, or databases.
+**/.env
+**/.env.*
+**/secrets.*
+**/*.pem
+**/*.key
+**/*.sqlite3*

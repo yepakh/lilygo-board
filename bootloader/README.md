@@ -42,6 +42,8 @@ Application images must use the same flash and PSRAM settings and the 3 MiB OTA 
 
 The service uses unauthenticated HTTP on a trusted LAN. Compatibility and digest checks detect mistakes and corruption, and provide no authenticity guarantee. A failed boot before the startup watchdog is active may require physical RST. Damage to the bootloader, partition table or both base slots requires USB recovery.
 
+The application deployment timestamp is stored as a 64-bit value. Deployment IDs distinguish configuration changes and selection of older images. A legacy timestamp of zero requires a fresh download for a new deployment.
+
 ## Physical verification checklist
 
 These checks require separate authorization and a board. They have not been performed by the automated tests.
