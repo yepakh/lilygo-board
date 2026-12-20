@@ -12,3 +12,11 @@
 .base-selection,.base-management{grid-column:1/-1}
 .base-selection .actions{flex-wrap:wrap}
 .base-management{margin-top:22px}
+.diagnostics{display:grid;gap:18px}
+.diagnostics .intro{margin:0 0 12px}
+.diagnostic-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:16px}
+.diagnostic-stats dt,.diagnostic-events small{font-size:12px;color:#52655a}
+.diagnostic-stats dd{margin:4px 0;font-weight:700}
+.diagnostic-events{list-style:none;padding:0}
+.diagnostic-events li{padding:12px 0;border-bottom:1px solid #e3e9e1;overflow-wrap:anywhere}
+.diagnostic-events small{display:block;margin-top:3px}

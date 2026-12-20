@@ -7,6 +7,9 @@ import mimetypes
 import re
 import sqlite3
 import uuid
+from urllib.parse import parse_qs, urlsplit
+
+import diagnostics
 
 from repository import StaleFirmwareError, create_deployment, save_firmware
 from base_firmware import (ReleaseConflict, init_base_tables, release_list, select_release,
@@ -107,6 +110,7 @@ def init_db(path):
                       WHERE singleton=1""")
         db.execute('CREATE UNIQUE INDEX IF NOT EXISTS firmware_unique_name ON firmware(name)')
         init_base_tables(db)
+        diagnostics.init(db)
         db.commit()
 
 
@@ -131,9 +135,28 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
-        if self.path in ('/', '/manage') or re.fullmatch(r'/assets/[A-Za-z0-9._-]+', self.path):
+        url = urlsplit(self.path)
+        if url.path == '/api/diagnostics/boards':
+            with self.db() as db:
+                return self.reply(200, diagnostics.boards(db))
+        match = re.fullmatch(r'/api/diagnostics/boards/([0-9A-F]{12})', url.path)
+        if match:
+            try:
+                query = parse_qs(url.query, strict_parsing=True)
+                if set(query) - {'type', 'app', 'before', 'limit'} or any(len(v) != 1 for v in query.values()):
+                    raise ValueError('Invalid diagnostic filter')
+                def value(key, default=None):
+                    return query.get(key, [default])[0]
+                before = int(value('before')) if 'before' in query else None
+                limit = int(value('limit', '100'))
+                with self.db() as db:
+                    return self.reply(200, diagnostics.timeline(
+                        db, match.group(1), value('type'), value('app'), before, limit))
+            except ValueError:
+                return self.reply(400, {'error': 'Invalid diagnostic filter'})
+        if self.path in ('/', '/manage', '/diagnostics') or re.fullmatch(r'/assets/[A-Za-z0-9._-]+', self.path):
             dist = Path(__file__).parent / 'frontend-dist'
-            page = dist / ('index.html' if self.path in ('/', '/manage') else self.path.lstrip('/'))
+            page = dist / ('index.html' if self.path in ('/', '/manage', '/diagnostics') else self.path.lstrip('/'))
             if not page.is_file():
                 return self.reply(503, 'Frontend not built. Run npm install and npm run build in frontend.', 'text/plain; charset=utf-8')
             content_type = mimetypes.guess_type(page.name)[0] or 'application/octet-stream'
@@ -184,6 +207,11 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(404, {'error': 'Not found'})
 
     def do_DELETE(self):
+        match = re.fullmatch(r'/api/diagnostics/boards/([0-9A-F]{12})', self.path)
+        if match:
+            with self.db() as db:
+                diagnostics.clear(db, match.group(1))
+            return self.reply(200, {'cleared': True})
         if self.path == '/api/base/selection':
             with self.db() as db:
                 db.execute('DELETE FROM base_active WHERE singleton=1')
@@ -215,10 +243,16 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get('Content-Length', '0'))
             if length <= 0 or length > MAX_REQUEST:
                 return self.reply(413, {'error': 'Request too large or empty'})
+            if self.path == '/api/diagnostics/events' and length > 16384:
+                return self.reply(413, {'error': 'Diagnostic batch too large'})
             data = json.loads(self.rfile.read(length).decode('utf-8'))
             if not isinstance(data, dict):
                 raise ValueError('Expected an object')
             with self.db() as db:
+                if self.path == '/api/diagnostics/events':
+                    result = diagnostics.ingest(db, data)
+                    db.commit()
+                    return self.reply(200, result)
                 if self.path == '/api/base/releases':
                     version = upload_release(db, data)
                     db.commit()

@@ -14,6 +14,7 @@
 #include <esp_attr.h>
 #include <driver/rtc_io.h>
 #include <LilyGoSetup.h>
+#include <LilyGoDiagnostics.h>
 
 RTC_NOINIT_ATTR uint32_t setupRequest;
 constexpr uint32_t setupRequestMagic = 0x4C475352UL;
@@ -100,6 +101,7 @@ void markUpdaterSleep() {
 
 void setup() {
   Serial.begin(115200);
+  diagnosticBegin(DiagnosticApp::Updater);
   // Keep the updater compatibility marker in the image for release validation.
   Serial.println(baseImageMarker);
   delay(1000);
@@ -120,6 +122,11 @@ void setup() {
   }
   const char* runningVersion = base.phase == BASE_TRIAL && running == (int)base.candidate_slot
       ? base.candidate_version : base.confirmed_version;
+  diagnosticSetBase(runningVersion);
+  if (base.notice == BASE_ROLLBACK)
+    diagnosticRecord(DiagnosticType::Rollback, DiagnosticOutcome::Error, DiagnosticCode::Verification);
+  if (base.phase == BASE_TRIAL && running == (int)base.candidate_slot)
+    diagnosticRecord(DiagnosticType::TrialStart);
   Preferences prefs;
   if (!prefs.begin("dashboard", false)) retry("Cannot open connection storage.");
   ConnectionSettings connection = readConnection(prefs);
@@ -175,6 +182,7 @@ void setup() {
         recoveredDeployment = true;
       } else {
         Serial.println("Pending deployment rolled back.");
+        diagnosticRecord(DiagnosticType::Rollback, DiagnosticOutcome::Error, DiagnosticCode::Verification);
       }
     }
   }
@@ -186,6 +194,7 @@ void setup() {
       state.end();
       retry("Cannot confirm base firmware.");
     }
+    diagnosticRecord(DiagnosticType::Confirm, DiagnosticOutcome::Ok);
   }
   if (trialWatchdog) esp_task_wdt_delete(nullptr);
   if (base.notice != BASE_NO_NOTICE && initUpdaterDisplay()) {
@@ -233,15 +242,20 @@ void setup() {
     startInstalled(installed);
   };
 
+  diagnosticRecord(DiagnosticType::WifiStart);
   WiFi.mode(WIFI_STA);
   WiFi.begin(ssid.c_str(), password.c_str());
   unsigned long start = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - start < 20000) delay(100);
+  diagnosticRecord(DiagnosticType::WifiEnd,
+      WiFi.status() == WL_CONNECTED ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error,
+      WiFi.status() == WL_CONNECTED ? DiagnosticCode::None : DiagnosticCode::Network);
   if (WiFi.status() != WL_CONNECTED) {
     fallback();
     retry("Wi-Fi connection failed; retrying.");
   }
   if (manager.endsWith("/")) manager.remove(manager.length()-1);
+  diagnosticFlush(manager.c_str());
   checkBaseSelection(manager, base);
   if (recoveredDeployment) {
     fallback();
@@ -253,11 +267,15 @@ void setup() {
   request.setConnectTimeout(10000);
   request.setTimeout(15000);
   if (!request.begin(client, manager + "/api/deployment")) {
+    diagnosticRecord(DiagnosticType::UpdaterSelect, DiagnosticOutcome::Error, DiagnosticCode::Network);
     fallback();
     retry("Cannot open deployment request.");
   }
   int status = request.GET();
   if (status != HTTP_CODE_OK) {
+    diagnosticRecord(DiagnosticType::UpdaterSelect,
+        status == 404 ? DiagnosticOutcome::None : DiagnosticOutcome::Error,
+        status == 404 ? DiagnosticCode::Unavailable : status <= 0 ? DiagnosticCode::Network : DiagnosticCode::Http);
     Serial.printf("Deployment request failed (HTTP status %d)\n", status);
     request.end();
     fallback();
@@ -267,15 +285,18 @@ void setup() {
   DeserializationError error = deserializeJson(deployment, request.getStream());
   request.end();
   if (error || !deployment["id"].is<uint64_t>() || !deployment["config"].is<const char*>()) {
+    diagnosticRecord(DiagnosticType::UpdaterSelect, DiagnosticOutcome::Error, DiagnosticCode::Invalid);
     fallback();
     retry("Invalid deployment; retrying.");
   }
   DeploymentIdentity next{deployment["id"].as<uint64_t>(), deployment["image_uploaded_at"].as<uint64_t>()};
   String config = deployment["config"].as<String>();
   if (!next.id || config.length() > maxDeploymentConfig) {
+    diagnosticRecord(DiagnosticType::UpdaterSelect, DiagnosticOutcome::Error, DiagnosticCode::Invalid);
     fallback();
     retry("Invalid configuration; retrying.");
   }
+  diagnosticRecord(DiagnosticType::UpdaterSelect, DiagnosticOutcome::Ok);
 
   DeploymentAction action = deploymentAction(installed.identity, next);
   if (action == DeploymentAction::None) {
@@ -290,16 +311,22 @@ void setup() {
     snprintf(idText, sizeof idText, "%" PRIu64, next.id);
     String url = manager + "/api/deployments/" + idText + "/firmware.bin";
     Serial.println("Downloading firmware...");
-    if (!downloadSlot(url, slot)) {
+    bool downloaded = false;
+    diagnosticRecord(DiagnosticType::DownloadStart);
+    if (!downloadSlot(url, slot, downloaded)) {
+      if (!downloaded)
+        diagnosticRecord(DiagnosticType::DownloadEnd, DiagnosticOutcome::Error, DiagnosticCode::Network);
       fallback();
       retry("Firmware download failed; retrying.");
     }
   }
 
   if (!stageDeployment(state, *pending, next, slot, config)) {
+    diagnosticRecord(DiagnosticType::Stage, DiagnosticOutcome::Error, DiagnosticCode::Storage);
     fallback();
     retry("Cannot stage deployment; retrying.");
   }
+  diagnosticRecord(DiagnosticType::Stage, DiagnosticOutcome::Ok);
   PendingStore store{state, *pending, installed};
   DeploymentCompletion result = completeDeployment(store);
   if (result == DeploymentCompletion::RecoveryRequired) {
@@ -307,6 +334,7 @@ void setup() {
     retry("Deployment recovery required.");
   }
   if (result == DeploymentCompletion::RolledBack) {
+    diagnosticRecord(DiagnosticType::Rollback, DiagnosticOutcome::Error, DiagnosticCode::Storage);
     fallback();
     retry("Cannot complete deployment; retrying.");
   }

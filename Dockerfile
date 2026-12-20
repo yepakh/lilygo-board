@@ -10,7 +10,7 @@ FROM python:3.12-slim
 RUN groupadd --system lilygo && useradd --system --gid lilygo --home-dir /app lilygo \
     && mkdir -p /app /data && chown lilygo:lilygo /app /data
 WORKDIR /app
-COPY service/server.py service/repository.py service/configuration.py service/base_firmware.py ./
+COPY service/server.py service/repository.py service/configuration.py service/base_firmware.py service/diagnostics.py ./
 COPY --from=frontend /build/service/frontend-dist ./frontend-dist
 USER lilygo
 EXPOSE 8080

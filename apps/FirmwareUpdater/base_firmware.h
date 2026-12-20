@@ -8,6 +8,7 @@
 #include <esp_flash_encrypt.h>
 #include <mbedtls/sha256.h>
 #include <BaseFirmwarePolicy.h>
+#include <LilyGoDiagnostics.h>
 
 constexpr size_t maxBaseImage = 3 * 1024 * 1024;
 constexpr char baseImageMarker[] = BASE_IMAGE_MARKER;
@@ -80,7 +81,7 @@ inline bool baseContainsMarker(const uint8_t* bytes, size_t length) {
 
 // Test and factory partitions are outside the application's OTA sequence.
 // Write only the inactive updater, and publish its selection after verification.
-inline bool downloadBase(const String& url, int slot, size_t expected, const uint8_t hash[32]) {
+inline bool downloadBase(const String& url, int slot, size_t expected, const uint8_t hash[32], bool& downloaded) {
   const esp_partition_t* part = basePartition(slot);
   if (esp_flash_encryption_enabled() || !part || slot == runningBaseSlot() || !expected ||
       expected > maxBaseImage || expected > part->size) return false;
@@ -122,18 +123,29 @@ inline bool downloadBase(const String& url, int slot, size_t expected, const uin
       delay(1);
     }
   }
+  if (ok && offset == expected) {
+    downloaded = true;
+    diagnosticRecord(DiagnosticType::DownloadEnd, DiagnosticOutcome::Ok);
+    diagnosticRecord(DiagnosticType::VerifyStart);
+  }
   uint8_t actual[32];
   if (mbedtls_sha256_finish_ret(&sha, actual) != 0) ok = false;
   mbedtls_sha256_free(&sha);
   request.end();
-  if (!ok || offset != expected || !marked || memcmp(actual, hash, 32)) return false;
+  auto verification = [](bool valid) {
+    diagnosticRecord(DiagnosticType::VerifyEnd, valid ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error,
+                     valid ? DiagnosticCode::None : DiagnosticCode::Verification);
+    return valid;
+  };
+  if (!ok || offset != expected || !marked || memcmp(actual, hash, 32))
+    return downloaded ? verification(false) : false;
   esp_image_header_t header;
   esp_image_metadata_t metadata{};
   esp_app_desc_t desc;
   if (esp_partition_read(part, 0, &header, sizeof header) != ESP_OK || header.magic != 0xe9 ||
-      header.chip_id != 9 || esp_ota_get_partition_description(part, &desc) != ESP_OK) return false;
+      header.chip_id != 9 || esp_ota_get_partition_description(part, &desc) != ESP_OK) return verification(false);
   esp_partition_pos_t position{part->address, part->size};
-  return esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &position, &metadata) == ESP_OK;
+  return verification(esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &position, &metadata) == ESP_OK);
 }
 
 inline void checkBaseSelection(const String& manager, BaseState& state) {
@@ -142,28 +154,59 @@ inline void checkBaseSelection(const String& manager, BaseState& state) {
   HTTPClient request;
   request.setConnectTimeout(10000);
   request.setTimeout(15000);
-  if (!request.begin(client, manager + "/api/base/selection")) return;
+  if (!request.begin(client, manager + "/api/base/selection")) {
+    diagnosticRecord(DiagnosticType::UpdaterSelect, DiagnosticOutcome::Error, DiagnosticCode::Network);
+    return;
+  }
   int status = request.GET();
   DynamicJsonDocument data(1024);
   bool parsed = status == HTTP_CODE_OK && !deserializeJson(data, request.getStream());
   request.end();
+  if (status != HTTP_CODE_OK) {
+    diagnosticRecord(DiagnosticType::UpdaterSelect,
+        status == 404 ? DiagnosticOutcome::None : DiagnosticOutcome::Error,
+        status == 404 ? DiagnosticCode::Unavailable : status <= 0 ? DiagnosticCode::Network : DiagnosticCode::Http);
+    return;
+  }
+  auto invalid = []() {
+    diagnosticRecord(DiagnosticType::UpdaterSelect, DiagnosticOutcome::Error, DiagnosticCode::Invalid);
+  };
   if (!parsed || !data["id"].is<uint64_t>() || !data["version"].is<const char*>() ||
       !data["sha256"].is<const char*>() || !data["size"].is<size_t>() ||
-      strcmp(data["compatibility"] | "", "lilygo-base-v1") || strcmp(data["chip"] | "", "esp32s3")) return;
+      strcmp(data["compatibility"] | "", "lilygo-base-v1") || strcmp(data["chip"] | "", "esp32s3")) {
+    invalid(); return;
+  }
   const char* version = data["version"];
   const char* digest = data["sha256"];
   size_t size = data["size"].as<size_t>();
   uint64_t id = data["id"].as<uint64_t>();
-  if (!baseVersionValid(version) || strlen(digest) != 64 || !size || size > maxBaseImage) return;
+  if (!id || !baseVersionValid(version) || strlen(digest) != 64 || !size || size > maxBaseImage) {
+    invalid(); return;
+  }
   uint8_t hash[32];
   for (int i = 0; i < 32; ++i) {
     int high = baseHex(digest[2*i]), low = baseHex(digest[2*i+1]);
-    if (high < 0 || low < 0) return;
+    if (high < 0 || low < 0) { invalid(); return; }
     hash[i] = (high << 4) | low;
   }
+  diagnosticRecord(DiagnosticType::UpdaterSelect, DiagnosticOutcome::Ok);
   if (!baseMayInstall(&state, id, version, hash)) return;
   int slot = 1 - state.confirmed_slot;
   String url = manager + "/api/base/releases/" + version + "/firmware.bin";
-  if (!downloadBase(url, slot, size, hash)) { Serial.println("Base firmware download failed."); return; }
-  if (baseStage(&state, id, version, hash) && saveBaseState(state)) ESP.restart();
+  diagnosticRecord(DiagnosticType::DownloadStart);
+  bool downloaded = false;
+  if (!downloadBase(url, slot, size, hash, downloaded)) {
+    if (!downloaded) diagnosticRecord(DiagnosticType::DownloadEnd, DiagnosticOutcome::Error, DiagnosticCode::Network);
+    Serial.println("Base firmware download failed."); return;
+  }
+  if (!baseStage(&state, id, version, hash)) {
+    diagnosticRecord(DiagnosticType::Stage, DiagnosticOutcome::Error, DiagnosticCode::Invalid);
+    return;
+  }
+  if (!saveBaseState(state)) {
+    diagnosticRecord(DiagnosticType::Stage, DiagnosticOutcome::Error, DiagnosticCode::Storage);
+    return;
+  }
+  diagnosticRecord(DiagnosticType::Stage, DiagnosticOutcome::Ok);
+  ESP.restart();
 }

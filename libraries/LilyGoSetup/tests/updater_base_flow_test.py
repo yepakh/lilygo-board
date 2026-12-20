@@ -25,6 +25,12 @@ unsigned long now;
 unsigned long millis() { return now; }
 void delay(int ms) { now += ms; }
 constexpr int WIFI_STA = 1, WL_CONNECTED = 2;
+enum class DiagnosticType { WifiStart, WifiEnd };
+enum class DiagnosticOutcome { Ok, Error };
+enum class DiagnosticCode { None, Network };
+void diagnosticRecord(DiagnosticType) {}
+void diagnosticRecord(DiagnosticType, DiagnosticOutcome, DiagnosticCode) {}
+void diagnosticFlush(const char*) {}
 struct Wifi {
   bool connected;
   void mode(int) {}
