@@ -5,3 +5,13 @@ On this PC, run `python simulator/main.py` from the repository root. The first r
 GPIO21 switches stops; hold it for two seconds to edit sample data. BOOT refreshes. RESET returns to stop 1. Offline shows the firmware's Wi-Fi-offline screen. Sample data is editable as JSON and saved in `simulator/sample.json`. The display remains unchanged between actions to model deep sleep.
 
 The simulator compiles the Dashboard's `render` and `fitLabel` functions, `display.h`, and the LilyGo FiraSans font and font renderer. Its desktop controller approximates the application logic; it does not run the complete firmware, real Wi-Fi, web setup, live network requests, hardware timing, or e-paper ghosting. The settings editor is simulator-specific. Battery is a fixed sample value, not a consumption estimate. Sample departure offsets are recalculated on each refresh.
+
+Run `python simulator/build.py` after changes to either renderer. Start weather
+directly with `python simulator/main.py --weather`, or select Weather in the
+application list. Select Fresh, Offline saved or No cache and press Refresh.
+Edit sample data to try other conditions and extreme values. Weather samples
+keep their original dates during offline simulation. The renderer is shared
+with the board, while network, sleep and clock behavior require board tests.
+
+Generate the manifest preview from the same renderer with
+`python simulator/export_weather.py apps/WeatherDashboard/assets/preview.png`.

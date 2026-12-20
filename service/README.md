@@ -57,6 +57,7 @@ To opt in a new app, include `LilyGoDiagnostics.h`, call
 task never delays startup or sleep waiting for the manager. Existing apps
 can continue to run without the header. Update the app version when releasing
 new firmware. See [the storage decision](../docs/adr/0002-board-diagnostic-storage.md).
+Weather Dashboard uses `other` with the `weather-1.0` app version label.
 
 Run `make test-diagnostics`, `python -m unittest discover -s service/tests`
 and `npm test --prefix frontend`. Build the frontend and the three affected
@@ -143,7 +144,7 @@ until an entry is explicitly applied.
 
 ## Upload a manifest
 
-After building, run `python service/upload_manifest.py apps/Dashboard/firmware.json --server http://localhost:8081` for Dashboard, or use `apps/BusScheduler/firmware.json` for BusScheduler. Replace the server address when uploading to another machine. Each JSON manifest contains `name`, `binary`, `config_template` and `preview` paths relative to the manifest. Preview images are PNG files up to 1 MiB. The BusScheduler preview is illustrative because the simulator currently supports only Dashboard. Dashboard reads latitude, longitude, and both stop IDs and platforms from the manager configuration once at startup. Wi-Fi credentials remain in the board setup. BusScheduler reads both stop IDs and optional platforms from manager configuration and uses the board Wi-Fi saved by the updater. Replacing the image of the currently active firmware automatically activates the new image with its previous configuration. Use a unique manifest name to upload without changing the active deployment.
+After building, run `python service/upload_manifest.py apps/Dashboard/firmware.json --server http://localhost:8081` for Dashboard, or use `apps/BusScheduler/firmware.json` or `apps/WeatherDashboard/firmware.json`. Replace the server address when uploading to another machine. Each JSON manifest contains `name`, `binary`, `config_template` and `preview` paths relative to the manifest. Preview images are PNG files up to 1 MiB. The simulator supports Dashboard and Weather Dashboard. Dashboard reads latitude, longitude, and both stop IDs and platforms from the manager configuration at startup. Weather Dashboard reads the location label and coordinates. Wi-Fi credentials remain in the board setup. BusScheduler reads both stop IDs and optional platforms from manager configuration and uses the board Wi-Fi saved by the updater. Replacing the image of the currently active firmware automatically activates the new image with its previous configuration. Use a unique manifest name to upload without changing the active deployment.
 
 ## Frontend
 

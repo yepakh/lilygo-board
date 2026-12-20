@@ -79,3 +79,4 @@ frontend/test-results/
 frontend/playwright-report/
 
 libraries/LilyGoSetup/src/LilyGoSetupLocal.h
+simulator/weather-sample.json

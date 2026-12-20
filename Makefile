@@ -6,7 +6,7 @@ ARDUINO_CONFIG_DIR ?=
 EPD_LIBRARY ?=
 CLI_FLAGS = --library "libraries/LilyGoSetup" $(if $(ARDUINO_CONFIG_DIR),--config-dir "$(ARDUINO_CONFIG_DIR)") $(if $(EPD_LIBRARY),--library "$(EPD_LIBRARY)")
 
-APPS := Dashboard DashboardPreview BusScheduler FirmwareUpdater
+APPS := Dashboard DashboardPreview BusScheduler FirmwareUpdater WeatherDashboard
 
 .PHONY: all $(APPS) $(addprefix compile-,$(APPS)) help
 all: $(APPS)
@@ -69,3 +69,13 @@ test-bus-scheduler:
 	$(CXX) -std=c++11 -Wall -Wextra -Werror -I"$(ARDUINOJSON_DIR)" apps/BusScheduler/tests/bus_json_test.cpp -o build/tests/bus-json-test
 	./build/tests/bus-json-test
 	python apps/BusScheduler/tests/manifest_test.py
+
+.PHONY: test-weather-dashboard
+test-weather-dashboard:
+	mkdir -p build/tests
+	$(CXX) -std=c++11 -Wall -Wextra -Werror -I"$(ARDUINOJSON_DIR)" apps/WeatherDashboard/tests/weather_test.cpp -o build/tests/weather-test
+	./build/tests/weather-test
+	$(CXX) -std=c++11 -Wall -Wextra -Werror apps/WeatherDashboard/tests/weather_flow_test.cpp -o build/tests/weather-flow-test
+	./build/tests/weather-flow-test
+	python apps/WeatherDashboard/tests/manifest_test.py
+	python apps/WeatherDashboard/tests/diagnostics_test.py

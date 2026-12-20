@@ -1,0 +1,13 @@
+{
+  "name": "Weather Dashboard",
+  "binary": "../../build/firmware/WeatherDashboard/WeatherDashboard.ino.bin",
+  "config_template": "config-template.txt",
+  "preview": "assets/preview.png",
+  "description": "Current conditions, 12 hourly forecasts and the next five days. Updates each morning.",
+  "default_values": {
+    "location": "Dresden",
+    "latitude": "51.05",
+    "longitude": "13.74"
+  },
+  "config_format": "json"
+}
