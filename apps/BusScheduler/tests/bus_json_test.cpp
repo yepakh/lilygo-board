@@ -11,8 +11,19 @@ int main() {
   assert(!parseBusSettings(R"({"app":"bus_scheduler","stop_1_id":123,"stop_2_id":"456"})", settings));
   assert(!parseBusSettings(R"({"app":"bus_scheduler","stop_1_id":"123","stop_2_id":"456","stop_1_platform":null})", settings));
   assert(!parseBusSettings("{bad", settings));
+  assert(!parseBusSettings(R"({"app":"bus_scheduler","stop_1_id":"123","stop_2_id":"456"}garbage)", settings));
+  assert(parseBusSettings("{\"app\":\"bus_scheduler\",\"stop_1_id\":\"123\",\"stop_2_id\":\"456\"} \r\n\t", settings));
+  assert(!parseBusSettings(R"({"app":"bus_scheduler","stop_1_id":"123\u0000bad","stop_2_id":"456"})", settings));
   assert(!strcmp(settings.id[0], "123"));
 
+  char clipped[29]{};
+  const char malformed[] = "abcdefghijklmnopqrstuvwxyzq\xF0";
+  copyBusLabel(clipped, sizeof clipped, malformed);
+  assert(!strcmp(clipped, "abcdefghijklmnopqrstuvwxyzq?"));
+  copyBusLabel(clipped, sizeof clipped, "abcdefghijklmnopqrstuvwxyz\xC3\xA4");
+  assert(!strcmp(clipped, "abcdefghijklmnopqrstuvwxyz\xC3\xA4"));
+  copyBusLabel(clipped, sizeof clipped, "abcdefghijklmnopqrstuvwxyzq\xC3\xA4");
+  assert(!strcmp(clipped, "abcdefghijklmnopqrstuvwxyzq"));
   DynamicJsonDocument data(4096);
   char station[29]{};
   BusRow rows[maxBusDepartures]{};

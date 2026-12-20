@@ -8,8 +8,37 @@ struct BusSettings {
   char platform[2][33];
 };
 
+// ArduinoJson stops after the first object. Require the entire record to be
+// that object, followed only by JSON whitespace.
+inline bool completeBusJson(const char* record) {
+  const char* p = record;
+  auto whitespace = [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
+  while (whitespace(*p)) ++p;
+  if (*p != '{') return false;
+  unsigned depth = 0;
+  bool quoted = false;
+  for (; *p; ++p) {
+    if (quoted) {
+      if (*p == '\\') {
+        if (!*++p) return false;
+        // A decoded NUL would hide the remainder of a setting.
+        if (*p == 'u' && !strncmp(p + 1, "0000", 4)) return false;
+      } else if (*p == '"') quoted = false;
+    } else if (*p == '"') quoted = true;
+    else if (*p == '{' || *p == '[') ++depth;
+    else if (*p == '}' || *p == ']') {
+      if (!depth) return false;
+      if (--depth == 0) {
+        while (whitespace(*++p)) {}
+        return *p == 0;
+      }
+    }
+  }
+  return false;
+}
+
 inline bool parseBusSettings(const char* record, BusSettings& out) {
-  if (!record || !*record || strlen(record) > maxBusConfigBytes) return false;
+  if (!record || !*record || strlen(record) > maxBusConfigBytes || !completeBusJson(record)) return false;
   DynamicJsonDocument doc(3072);
   if (deserializeJson(doc, record) || !doc.is<JsonObject>()
       || strcmp(doc["app"] | "", "bus_scheduler")) return false;

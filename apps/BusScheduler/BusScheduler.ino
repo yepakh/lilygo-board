@@ -10,6 +10,7 @@
 #include "LilyGoDisplay.h"
 #include "bus_config.h"
 #include "bus_response.h"
+#include "bus_sleep.h"
 #include "roots.h"
 
 constexpr int stationButton = 21;
@@ -185,11 +186,9 @@ void sleepBoard() {
   // A held button must be released before it can be used as a wake source.
   unsigned long start = millis();
   while ((!digitalRead(stationButton) || !digitalRead(refreshButton)) && millis()-start < 500) delay(10);
-  uint64_t pins = 0;
-  if (digitalRead(stationButton)) pins |= 1ULL << stationButton;
-  if (digitalRead(refreshButton)) pins |= 1ULL << refreshButton;
-  if (pins) esp_sleep_enable_ext1_wakeup(pins, ESP_EXT1_WAKEUP_ANY_LOW);
-  else esp_sleep_enable_timer_wakeup(30ULL * 1000000);
+  BusWakePlan plan = busWakePlan(digitalRead(stationButton), digitalRead(refreshButton));
+  if (plan.pins) esp_sleep_enable_ext1_wakeup(plan.pins, ESP_EXT1_WAKEUP_ANY_LOW);
+  if (plan.retry) esp_sleep_enable_timer_wakeup(30ULL * 1000000);
   busPrefs.end();
   Serial.flush();
   esp_deep_sleep_start();
@@ -204,6 +203,11 @@ void setup() {
   pinMode(stationButton, INPUT_PULLUP);
   pinMode(refreshButton, INPUT_PULLUP);
   WiFi.persistent(false);
+  if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER) {
+    // Re-arm released buttons without changing stops or refreshing the display.
+    sleepBoard();
+    return;
+  }
   setenv("TZ", localZone, 1);
   tzset();
   bool storage = busPrefs.begin("busscheduler", false);

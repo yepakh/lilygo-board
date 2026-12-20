@@ -1,3 +1,4 @@
+#include "../bus_sleep.h"
 #include "../bus_policy.h"
 #include <cassert>
 #include <string>
@@ -16,6 +17,10 @@ struct Store {
 };
 
 int main() {
+  assert(busWakePlan(true, true).pins == ((1ULL << 21) | 1) && !busWakePlan(true, true).retry);
+  assert(busWakePlan(false, true).pins == 1 && busWakePlan(false, true).retry);
+  assert(busWakePlan(true, false).pins == (1ULL << 21) && busWakePlan(true, false).retry);
+  assert(busWakePlan(false, false).pins == 0 && busWakePlan(false, false).retry);
   assert(validBusFields("33000736", "1", "33000733", "4"));
   assert(validBusFields("33000736", "", "33000733", ""));
   assert(!validBusFields("", "", "33000733", ""));

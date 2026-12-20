@@ -14,13 +14,29 @@ struct BusRow {
 inline void copyBusLabel(char* target, size_t capacity, const char* source) {
   if (!capacity) return;
   if (!source) source = "";
-  size_t n = strlen(source);
-  if (n >= capacity) {
-    n = capacity - 1;
-    while (n && (static_cast<unsigned char>(source[n]) & 0xC0) == 0x80) --n;
+  size_t written = 0;
+  const unsigned char* p = reinterpret_cast<const unsigned char*>(source);
+  while (*p && written + 1 < capacity) {
+    unsigned char lead = *p;
+    size_t bytes = lead < 0x80 ? 1 : lead >= 0xC2 && lead <= 0xDF ? 2
+      : lead >= 0xE0 && lead <= 0xEF ? 3 : lead >= 0xF0 && lead <= 0xF4 ? 4 : 0;
+    bool valid = bytes != 0;
+    for (size_t i = 1; valid && i < bytes; ++i)
+      valid = p[i] >= 0x80 && p[i] <= 0xBF;
+    if (valid && bytes >= 3)
+      valid = !(lead == 0xE0 && p[1] < 0xA0) && !(lead == 0xED && p[1] >= 0xA0)
+        && !(lead == 0xF0 && p[1] < 0x90) && !(lead == 0xF4 && p[1] >= 0x90);
+    if (!valid || (bytes == 1 && (lead < 32 || lead == 127))) {
+      target[written++] = '?';
+      ++p;
+      continue;
+    }
+    if (written + bytes >= capacity) break;
+    memcpy(target + written, p, bytes);
+    written += bytes;
+    p += bytes;
   }
-  memcpy(target, source, n);
-  target[n] = 0;
+  target[written] = 0;
 }
 
 // Only accept complete responses. The caller owns the fixed-size output buffers.
