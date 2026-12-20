@@ -11,3 +11,11 @@
 !service/server.py
 !service/repository.py
 !service/configuration.py
+
+# Never send nested local configuration, keys, or databases.
+**/.env
+**/.env.*
+**/secrets.*
+**/*.pem
+**/*.key
+**/*.sqlite3*

@@ -4,7 +4,7 @@ The manager stores firmware binaries, previews, descriptions and configuration t
 
 ## Run locally
 
-Build the frontend once, then start the service from the repository root:
+Install Node.js 22 and Python 3.8 or newer. Build the frontend once, then start the service from the repository root:
 
 ```powershell
 npm ci --prefix frontend

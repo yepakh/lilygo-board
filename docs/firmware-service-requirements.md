@@ -12,7 +12,7 @@ Distribute firmware wirelessly to the LILYGO T5-4.7-S3 from a service running on
 - Store uploaded builds with enough identifying information to distinguish applications and versions.
 - Provide an API through which the board can discover the selected build and download its firmware image.
 - Provide a phone-friendly web UI that lists available builds and allows the user to select the active build.
-- Keep the selected build available until the user selects another build.
+- Keep the selected firmware active until the user selects another. Uploading a replacement image for the selected entry activates a new snapshot with the last applied configuration.
 
 ## Board configuration
 
