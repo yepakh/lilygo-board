@@ -12,13 +12,13 @@ Distribute firmware wirelessly to the LILYGO T5-4.7-S3 from a service running on
 - Store uploaded builds with enough identifying information to distinguish applications and versions.
 - Provide an API through which the board can discover the selected build and download its firmware image.
 - Provide a phone-friendly web UI that lists available builds and allows the user to select the active build.
-- Keep the selected build available until the user selects another build.
+- Keep the selected firmware active until the user selects another. Uploading a replacement image for the selected entry activates a new snapshot with the last applied configuration.
 
 ## Board configuration
 
 - Provide a setup screen showing the configured Wi-Fi network and a way to enter or change the firmware service address and port.
 - Store the Wi-Fi and service settings across resets and firmware changes. Do not display the saved Wi-Fi password.
-- The current dashboard already has a Wi-Fi setup page. How this setup is shared across applications remains to be designed.
+- Dashboard and the permanent updater share QR-based Wi-Fi setup. BusScheduler uses the saved connection settings.
 
 ## Update behavior
 
@@ -28,19 +28,18 @@ Distribute firmware wirelessly to the LILYGO T5-4.7-S3 from a service running on
 4. If Wi-Fi or the service is unavailable, or the download or installation fails, start the existing application.
 5. Preserve a recovery path if a newly installed application fails to start. Validate the exact rollback behavior against the selected bootloader and firmware configuration.
 
-The current partition scheme has two 3 MiB application slots. Firmware images must fit the applicable slot. A shared update component in each compatible application is one possible implementation and needs to be included by every application that should remain wirelessly updatable.
+The permanent updater layout has two 3 MiB OTA application slots and a separate updater partition. Compatible applications do not need an updater component; they must meet the board and partition constraints in the [bootloader guide](../bootloader/README.md).
 
 ## Application and button support
 
 - Distributed applications can use the BOOT and GPIO21 buttons for their own functions.
 - GPIO0 is shared with the display driver on this board. Button handling must account for its use during display updates.
-- Distinguish a physical reset from a deep-sleep wake when deciding whether to check for updates. Skipping checks on deep-sleep wake is a proposed battery-saving behavior.
+- Physical reset checks the manager. Application deep-sleep wake resumes the selected app without an updater check.
 
 ## Open decisions
 
-- How the board enters configuration and how service address changes are made on its e-paper display.
-- Whether firmware selection is global or per board when more than one board exists.
+- Whether to add per-board selections in addition to the current shared selection.
 - Build identification, compatibility metadata, integrity validation, and authentication for uploads and downloads.
 - The CI system and how it reaches the local server. A hosted CI runner needs an explicitly configured route to the private network.
-- How applications share setup, update checks, saved settings, and rollback confirmation.
+- How arbitrary applications can confirm healthy startup and support automatic rollback.
 - Whether selecting an older build should explicitly allow downgrades.

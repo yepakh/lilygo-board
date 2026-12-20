@@ -1,22 +1,56 @@
 # Firmware delivery
 
-A local web interface stores firmware binaries and their plain-text configuration templates. Run Python 3.8 or newer:
+The manager stores firmware binaries, previews, descriptions and configuration templates. Its selection page is for choosing and applying firmware; `/manage` is for adding, editing and deleting entries. The API can also be used by scripts or agents.
+
+## Run locally
+
+Install Node.js 22 and Python 3.8 or newer. Build the frontend once, then start the service from the repository root:
 
 ```powershell
-python service/server.py --data firmware-data.sqlite3 --host 0.0.0.0 --port 8080
+npm ci --prefix frontend
+npm run build --prefix frontend
+python service/server.py --data firmware-data.sqlite3 --host 127.0.0.1 --port 8081
 ```
 
-Open `http://<server-lan-ip>:8080` to select and apply firmware. Open `/manage` to add, edit or delete firmware. Save an ESP32-S3 application `.bin` and an optional text template. A placeholder such as `{{stop_id}}` creates a field when the firmware is selected. Fill in the fields and choose **Apply firmware**. The resulting text and image are saved together as a deployment, ready for the board. Templates and rendered configuration are limited to 2048 UTF-8 bytes; firmware is limited to 3 MiB. An empty template is supported.
+Open `http://localhost:8081` for the selection page and `http://localhost:8081/manage` for management. Python 3.8 or newer is required. Binding to `127.0.0.1` is local to this computer; a phone or board needs a reachable LAN address and an appropriate host binding.
 
-The SQLite database contains firmware and configuration values, potentially including secrets. Keep it private, back it up securely, and set appropriate filesystem permissions. The database is plaintext. This service is for one shared active deployment; it does not target individual boards. Every board using it receives the same deployment. Applying a deployment makes it available; the initial updater polls every 30 seconds until it can install one. Historical deployments are retained so an in-progress download always receives the matching image.
+The SQLite database contains firmware and configuration values, potentially including secrets. Keep it private and back it up securely. The service uses unauthenticated HTTP: anyone on its network can read configuration or change firmware. Keep it on a trusted LAN; do not expose it to the internet.
 
-## Flash the initial updater
+## Run with Docker Compose
 
-1. Copy `apps/FirmwareUpdater/config.example.h` to `config.h` in the same folder and set Wi-Fi credentials and `SERVICE_URL` to the server's LAN address. Keep `config.h` private. Install ArduinoJson 6.21.5 and ESP32 Arduino core 2.0.17.
-2. Compile and upload the updater over USB using board `esp32:esp32:esp32s3:CDCOnBoot=cdc,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,PSRAM=opi`. This layout provides two 3 MiB OTA application slots. Hold BOOT, tap RST and release BOOT if upload mode is needed.
-3. Compile target applications with the same board and partition scheme. Upload the `.ino.bin` application image, not the bootloader, partition table, or merged image. Open the serial monitor at 115200 baud for status. Failed downloads retry; a successful download reboots into the new application.
+From the repository root, build and start the manager:
 
-Before installing the image, the updater saves its rendered configuration as a UTF-8 string in ESP32 Preferences namespace `fwconfig`, key `config`. A target application must explicitly read and interpret this text; arbitrary existing firmware cannot automatically consume it. For example:
+```sh
+docker compose up --build -d
+docker compose ps
+docker compose logs --tail 30
+```
+
+The default is `http://127.0.0.1:8081`, reachable only on the Docker host. Data is stored in the `firmware-data` named volume so it survives container replacement. Do not remove the volume if you need the saved firmware and configuration.
+
+To let a phone and board on the trusted LAN connect, create a local `.env` file next to `compose.yaml` with the Docker host's LAN address and desired port. Replace the placeholder with your own address; never commit this file:
+
+```text
+LILYGO_BIND_IP=YOUR_DOCKER_HOST_LAN_IP
+LILYGO_PORT=8081
+```
+
+Run `docker compose up -d` again after changing the file. The `.env` file is Git-ignored and excluded from the Docker build context. Bind only to a trusted LAN interface and do not forward the port to the internet. When using a remote Docker context, the bind address belongs to the remote host, while Compose reads `.env` from the local project directory. Verify the resulting service from that network.
+
+## Install and switch firmware
+
+1. Install the permanent updater once using the [bootloader guide](../bootloader/README.md), then configure the board's Wi-Fi and the manager address with its QR setup screen.
+2. Add a compatible ESP32-S3 application image and its template on `/manage`, or upload a manifest as described below. Images are limited to 3 MiB; templates and rendered configuration are each limited to 2048 UTF-8 bytes.
+3. On the selection page, choose the app, enter its configuration and select **Apply firmware**. Each `{{variable}}` in a template produces an input. An empty template is supported.
+4. Press and release RST on the board. The updater checks the manager, installs a changed deployment if needed, and starts the application. An unchanged deployment starts without another download. Application deep-sleep wakes resume the app rather than checking the manager.
+
+There is one shared selection for every board using the service. Applying changes the selection; it does not itself restart a board. The status identifies what is selected on the service, not what a board has installed. If Wi-Fi, the service or the download fails, the updater starts the previous app when possible. A compatible independently built app does not need updater code, but must follow the board and partition constraints in the bootloader guide.
+
+Uploading a replacement binary for the selected firmware automatically creates a new active deployment using the previously applied configuration. It is installed on the next board reset. Metadata-only edits do not create an active deployment. Historical deployment snapshots remain available to in-progress downloads.
+
+## Application configuration
+
+The updater delivers rendered UTF-8 configuration in ESP32 Preferences namespace `fwconfig`, key `config`. Apps must explicitly read and interpret it. Dashboard consumes its weather and stop fields; BusScheduler consumes its two stop IDs and optional platforms. Neither app needs Wi-Fi credentials in its manager template: those are saved by board setup. Apps retain their last valid settings if an incoming configuration is invalid.
 
 ```cpp
 #include <Preferences.h>
@@ -27,11 +61,7 @@ prefs.end();
 // Parse config according to this application's template.
 ```
 
-The updater is replaced by the downloaded application. Further updates require OTA support in that application; changing partition layouts requires another USB installation. The configuration is stored before the update and can remain on the device if the download fails.
-
-**Security:** the UI, firmware, and configuration use unauthenticated HTTP and are stored unencrypted. Anyone with LAN access can read configuration or change the firmware. Use only on a trusted, isolated network, never expose the service to the internet, and do not use sensitive credentials until authenticated transport and protected storage are implemented.
-
-Firmware names are case-sensitive and unique. Saving an existing name replaces its image and template. Use Delete firmware to remove the selected entry. Existing deployments remain available. The database persists across restarts when the same `--data` path is used. Use a persistent volume when running in Docker. Existing duplicate names are migrated by keeping the newest entry under its original name and renaming older entries. Images and IDs are preserved.
+Firmware names are case-sensitive and unique. Saving an existing name replaces its image and template; use Delete firmware to remove an entry. The database persists across service restarts when the same `--data` path or persistent volume is used.
 
 ## HTTP API
 
@@ -60,7 +90,7 @@ until an entry is explicitly applied.
 
 ## Upload a manifest
 
-Run `python service/upload_manifest.py apps/Dashboard/firmware.json --server http://localhost:8081` after building the application. Each JSON manifest contains `name`, `binary`, `config_template` and `preview` paths relative to the manifest. Preview images are PNG files up to 1 MiB. The BusScheduler preview is illustrative because the simulator currently supports only Dashboard. Dashboard reads latitude, longitude, and both stop IDs and platforms from the manager configuration once at startup. Wi-Fi credentials remain in the board setup. BusScheduler reads both stop IDs and optional platforms from manager configuration and uses the board Wi-Fi saved by the updater. Replacing the image of the currently active firmware automatically activates the new image with its previous configuration. Use a unique manifest name to upload without changing the active deployment.
+After building, run `python service/upload_manifest.py apps/Dashboard/firmware.json --server http://localhost:8081` for Dashboard, or use `apps/BusScheduler/firmware.json` for BusScheduler. Replace the server address when uploading to another machine. Each JSON manifest contains `name`, `binary`, `config_template` and `preview` paths relative to the manifest. Preview images are PNG files up to 1 MiB. The BusScheduler preview is illustrative because the simulator currently supports only Dashboard. Dashboard reads latitude, longitude, and both stop IDs and platforms from the manager configuration once at startup. Wi-Fi credentials remain in the board setup. BusScheduler reads both stop IDs and optional platforms from manager configuration and uses the board Wi-Fi saved by the updater. Replacing the image of the currently active firmware automatically activates the new image with its previous configuration. Use a unique manifest name to upload without changing the active deployment.
 
 ## Frontend
 
@@ -78,4 +108,13 @@ For the end-to-end test, run `npm run build --prefix frontend` then `npm run tes
 
 Firmware manifests and `POST /api/firmware` accept `config_format` as `text` (default) or `json`. JSON templates must be valid JSON and placeholders may appear only in string values. Values are substituted as strings and serialized safely. Existing Dashboard JSON templates are migrated to JSON mode; other legacy templates remain in text mode. Firmware replacement assigns a new revision, preventing an old selection from deploying a different image. Existing API clients that create deployments must include the current revision.
 
-Dashboard stores settings as a staged record and switches the active slot only after writing and verifying it. The updater still writes incoming configuration before OTA completes, so interrupted OTA and recovery must be verified on hardware.
+Dashboard and BusScheduler validate incoming settings before switching their stored active settings. The updater journals configuration and boot selection around installation; recovery from power interruption has not been verified on physical hardware.
+
+## Troubleshooting
+
+- **The phone cannot reach the manager:** use the computer or server's LAN address and correct port, and ensure the service is bound to an address reachable on that network. `localhost` on a phone refers to the phone itself.
+- **The board shows setup QR codes:** join `LilyGo-Setup` using the first code, then open the page with the second. Enter the manager's full HTTP address and port; Wi-Fi must be 2.4 GHz. After saving, the e-paper image can take time to change.
+- **The board starts the previous app:** check Wi-Fi, the manager address, the active selection and the 3 MiB image limit. The updater may fall back when a check or installation fails. The selection status alone cannot confirm the installed app.
+- **Reset takes several seconds:** the updater connects and checks the manager before starting the selected app. When the manager is unavailable, the fallback can take longer.
+- **Departure data is missing:** check the configured stop IDs and platform values, Wi-Fi access and the transit service. For BusScheduler, leave a platform empty to match any platform.
+- **An app cannot recover after migration:** see [operation and recovery](../bootloader/README.md#operation-and-recovery). Do not erase flash if saved settings are needed.
