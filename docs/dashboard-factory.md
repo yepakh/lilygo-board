@@ -145,13 +145,11 @@ the deployment and updater behavior, diagnose the problem and recover as
 needed. Route code changes through implementation, independent review,
 simulator approval and authorized deployment again.
 
-When the user is satisfied, ask for final board approval and authorization
-to merge the PR. The user owns the merge decision. Once they explicitly approve
-merging, verify the PR still has the reviewed revision, that the required checks
-and blocking review threads are clear, and that the approved build matches it.
-Mark the PR ready and merge it. If the user prefers to merge personally, wait
-for their merge. Verify GitHub reports the PR merged, finalize the issue and
-give the user a short summary of the working dashboard.
+When the user is satisfied, ask for final board approval. Verify the PR still
+has the reviewed revision, that required checks and blocking review threads
+are clear, and that the approved build matches it. Mark the PR ready for the
+user to merge. After their merge, verify GitHub reports it merged, finalize the
+issue and give the user a short summary of the working dashboard.
 
 **Complete when** the user has approved the physical dashboard, the PR is
 merged with their authorization, and the issue records the outcome.
@@ -167,3 +165,15 @@ Capture repeatable commands in the appropriate project guide, automate repeated
 mechanical work when useful, and verify improvements during the pilot. At the end,
 review whether a first-time non-technical user could give Codex an idea and
 reach a working dashboard using the updated guidance.
+
+The weather pilot showed why the simulator should render the same code as the
+board. Generate the preview from that renderer and check the actual 960 × 540
+output with long labels, negative values, 100% and missing data. Review the
+saved-offline and no-cache screens alongside the normal view. A mockup alone
+cannot verify font fit, and simulator approval cannot verify sleep or timing.
+
+When a provider returns local timestamps, check its daylight-saving behavior
+before choosing a time representation. Test repeated hours and date rollover.
+Keep the last successful timestamp and location with the cached forecast.
+Record the exact build command, image size and simulator launch command in the
+PR so the next dashboard can reuse the same checks.

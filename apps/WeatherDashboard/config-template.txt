@@ -1,0 +1,6 @@
+{
+  "app": "weather-dashboard",
+  "location": "{{location}}",
+  "latitude": "{{latitude}}",
+  "longitude": "{{longitude}}"
+}
