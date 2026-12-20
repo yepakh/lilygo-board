@@ -6,9 +6,9 @@ Want to create your own dashboard with Codex? Start with the [dashboard factory 
 
 LILYGO T5-4.7-S3, ESP32-S3 with 16 MB flash, 8 MB OPI PSRAM and a 960 × 540 grayscale e-paper panel.
 
-In Dashboard and BusScheduler, GPIO21 switches stops and BOOT (GPIO0) wakes and refreshes the board. Hold GPIO21 for two seconds in Dashboard to open Wi-Fi setup, or hold it during updater startup. RST resets the board. GPIO0 is also the display driver's shift-register strobe. The display routine switches it to output while drawing and back to input afterwards. Do not attach a BOOT interrupt while the display is active.
+In Dashboard and BusScheduler, GPIO21 switches stops and BOOT (GPIO0) wakes and refreshes the board. Hold GPIO21 for two seconds in Dashboard, Weather Dashboard or Daily Dashboard to open Wi-Fi setup, or hold it during updater startup. RST resets the board. GPIO0 is also the display driver's shift-register strobe. The display routine switches it to output while drawing and back to input afterwards. Do not attach a BOOT interrupt while the display is active.
 
-The board sleeps between updates and may disappear from Windows serial ports. Weather Dashboard also wakes around 06:00 Europe/Berlin. To enter upload mode, hold BOOT, press and release RST, then release BOOT.
+The board sleeps between updates and may disappear from Windows serial ports. Weather Dashboard also wakes around 06:00 Europe/Berlin. Daily Dashboard wakes at its configured Berlin time. To enter upload mode, hold BOOT, press and release RST, then release BOOT.
 
 ## Battery checks
 
@@ -28,7 +28,8 @@ Reference hardware files are in the [LilyGo-EPD47 schematics](https://github.com
 - `apps/DashboardPreview` is the static layout preview.
 - `apps/BusScheduler` is the two-stop scheduler configured through the firmware manager.
 - `apps/WeatherDashboard` shows current weather, 12 hours and five days.
-- `simulator` previews the transit and weather renderers and sample data; see the [simulator guide](simulator/README.md). It does not simulate the updater or BusScheduler.
+- `apps/DailyDashboard` combines six prioritized departures, compact weather and a daily phrase.
+- `simulator` previews the transit, weather and daily renderers and sample data; see the [simulator guide](simulator/README.md). It does not simulate the updater or BusScheduler.
 
 The Dashboard and FirmwareUpdater share QR setup and Wi-Fi settings. The updater opens setup when connection settings are missing. Hold GPIO21 for two seconds during updater startup to edit them. Join the temporary LilyGo-Setup network using the displayed QR code or password, then scan the second QR code. Enter the firmware manager HTTP origin and save. Saved passwords are never displayed. Leaving the password blank preserves it for the same Wi-Fi name. Setup expires after five minutes without a request. Dashboard setup also retains its stop and weather fields.
 
@@ -39,7 +40,7 @@ The dashboard uses VVO departures and Open-Meteo weather. It stores Wi-Fi and st
 ## Quick start
 
 1. Start the firmware manager and open its selection page on your home network. See [service setup](service/README.md).
-2. Build an app with `make Dashboard`, `make BusScheduler` or `make WeatherDashboard`, then upload its manifest as described in the [upload guide](service/README.md#upload-a-manifest).
+2. Build an app with `make Dashboard`, `make BusScheduler`, `make WeatherDashboard` or `make DailyDashboard`, then upload its manifest as described in the [upload guide](service/README.md#upload-a-manifest).
 3. If the board has not yet been migrated, install the permanent updater once over USB using the [bootloader guide](bootloader/README.md). Changing the partition layout overwrites part of the old FFat area; read that guide first.
 4. On first setup, join the board's temporary Wi-Fi using the first QR code and open the setup page with the second. Enter the home Wi-Fi details and the manager's HTTP address, including its port. The credentials and address are saved on the board.
 5. On the manager selection page, choose a firmware, fill in its settings and select **Apply firmware**. Press and release RST on the board. The updater checks the selected deployment, installs it if needed, and starts the app.
@@ -57,7 +58,7 @@ subst X: "$env:USERPROFILE\Documents\ChatGPT\LiLy Go Board\.tools"
 make Dashboard ARDUINO_CLI=X:/arduino-cli/arduino-cli.exe ARDUINO_CONFIG_DIR=X:/arduino-config EPD_LIBRARY=X:/LilyGo-EPD47
 ```
 
-Run the command from the repository root. Replace `Dashboard` with `WeatherDashboard`, `BusScheduler`, `DashboardPreview` or `FirmwareUpdater`, or use `make` for all five. For the manager, upload the application image `build/firmware/<App>/<App>.ino.bin`, not its bootloader or partition table. Building does not flash the board.
+Run the command from the repository root. Replace `Dashboard` with `WeatherDashboard`, `DailyDashboard`, `BusScheduler`, `DashboardPreview` or `FirmwareUpdater`, or use `make` for all six. For the manager, upload the application image `build/firmware/<App>/<App>.ino.bin`, not its bootloader or partition table. Building does not flash the board.
 
 ## Permanent firmware updater
 
@@ -79,3 +80,7 @@ Run `make test-bus-scheduler` to check BusScheduler configuration and departure 
 Run `make test-weather-dashboard` to check weather parsing, scheduling, cache
 validation and the manager manifest. Rebuild the simulator with
 `python simulator/build.py` and run `python -m unittest discover -s simulator -p "test_*.py"`.
+
+Run `make test-daily-dashboard` for Daily Dashboard configuration, transit,
+HTTP framing, schedule, cache and phrase tests. See
+[Daily Dashboard](apps/DailyDashboard/README.md) for its settings and behavior.

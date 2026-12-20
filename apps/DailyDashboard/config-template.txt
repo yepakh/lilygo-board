@@ -1,0 +1,10 @@
+{
+  "app": "daily-dashboard",
+  "stop_id": "{{stop_id}}",
+  "platform": "{{platform}}",
+  "line": "{{line}}",
+  "location": "{{location}}",
+  "latitude": "{{latitude}}",
+  "longitude": "{{longitude}}",
+  "refresh_time": "{{refresh_time}}"
+}

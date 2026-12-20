@@ -24,3 +24,12 @@ An interval with a distinct elapsed-time origin.
 
 **Diagnostic event**:
 An observed occurrence recorded by a board during a boot session.
+
+**Daily Dashboard**:
+A board view combining prioritized bus departures, weather and a daily kind word.
+
+**Daily phrase**:
+A short encouraging message selected for the local calendar day.
+
+**Saved snapshot**:
+The last successful data for a matching source, shown with its original update time.

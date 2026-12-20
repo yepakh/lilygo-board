@@ -13,5 +13,16 @@ Edit sample data to try other conditions and extreme values. Weather samples
 keep their original dates during offline simulation. The renderer is shared
 with the board, while network, sleep and clock behavior require board tests.
 
+Start Daily directly with `python simulator/main.py --daily`. Select Fresh,
+Saved or Unavailable independently for transit and weather. Wi-Fi offline
+shows saved data where available. Edit sample data to test fewer departures,
+long names and extreme temperatures. GPIO21 short presses retain the single
+screen. A hold shows the Wi-Fi setup behavior in the simulator. The desktop
+does not perform network requests or enter deep sleep.
+
+Generate the Daily preview with
+`python simulator/export_daily.py apps/DailyDashboard/assets/preview.png`.
+Use `--transit Saved` or `--weather Unavailable` to export other states.
+
 Generate the manifest preview from the same renderer with
 `python simulator/export_weather.py apps/WeatherDashboard/assets/preview.png`.
