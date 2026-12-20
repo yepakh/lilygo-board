@@ -92,3 +92,4 @@ test-daily-dashboard:
 	$(CXX) -std=c++11 -Wall -Wextra -Werror -I libraries/LilyGoDashboard/src apps/DailyDashboard/tests/daily_http_test.cpp -o build/tests/daily-http-test
 	./build/tests/daily-http-test
 	python apps/DailyDashboard/tests/manifest_test.py
+	python apps/DailyDashboard/tests/daily_setup_flow_test.py

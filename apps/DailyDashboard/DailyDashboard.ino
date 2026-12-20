@@ -204,10 +204,9 @@ void setup() {
   page = (uint8_t*)ps_malloc(W*H/2); strip = (uint8_t*)ps_malloc(W*stripHeight/2);
   if (!page || !strip) { sleepDaily(); return; }
   memset(page, 255, W*H/2); epd_init(); pinMode(0, INPUT_PULLUP);
-  if (middleSetup) {
-    configureDailyBoard(); sleepDaily(); return;
-  }
-  if (!connection.ssid[0]) configureDailyBoard();
+  // After timeout or failure, restore the dashboard using saved settings
+  // and caches before entering sleep.
+  if (middleSetup || !connection.ssid[0]) configureDailyBoard();
 
   WeatherSnapshot weather{}, freshWeather{};
   DailyTransit transit{}, freshTransit{};
