@@ -1,4 +1,10 @@
-#include "secrets.h"
+#include <WiFiClientSecure.h>
+#include <LilyGoSetup.h>
+#include <driver/rtc_io.h>
+#include "bus_storage.h"
+#include "bus_parse.h"
+#include "bus_sleep.h"
+#include "roots.h"
 #include <WiFi.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
@@ -10,14 +16,8 @@
 
 // #define DEBUG_VOLTAGE
 
-const char* ssid = WIFI_SSID;
-const char* pass = WIFI_PASS;
-const char* time_zone = TIME_ZONE;
-
-const char* station_id_1 = STOP_ID_1;
-const char* platform_1 = PLATFORM_1;
-const char* station_id_2 = STOP_ID_2;
-const char* platform_2 = PLATFORM_2;
+const char* time_zone = "CET-1CEST,M3.5.0,M10.5.0/3";
+BusSettings settings = {{"33000736", "33000733"}, {"1", "4"}};
 
 const char* ntp_server_1 = "pool.ntp.org";
 const char* ntp_server_2 = "time.nist.gov";
@@ -54,37 +54,71 @@ struct StationInfo {
   time_t last_ts = 0;
 };
 
+String safeBusText(const char* text) {
+  char safe[256];
+  copyBusLabel(safe, sizeof safe, text);
+  return String(safe);
+}
+
+String safeBusLine(const char* text, int maxWidth) {
+  char safe[260];
+  copyBusLabel(safe, sizeof safe, text);
+  fitBusText(safe, maxWidth, [maxWidth](const char* value) {
+    int32_t x = 0, y = 40, left, top, width, height;
+    get_text_bounds(&FiraSans, value, &x, &y, &left, &top, &width, &height, nullptr);
+    return height > 0 ? int(width) : maxWidth + 1;
+  });
+  return String(safe);
+}
+
+void sleepBoard() {
+  pinMode(boot_pin, INPUT_PULLUP);
+  unsigned long start = millis();
+  while ((!digitalRead(button_pin) || !digitalRead(boot_pin)) && millis() - start < 500) delay(10);
+  BusWakePlan plan = busWakePlan(digitalRead(button_pin), digitalRead(boot_pin));
+  if (plan.pins) esp_sleep_enable_ext1_wakeup(plan.pins, ESP_EXT1_WAKEUP_ANY_LOW);
+  if (plan.retry) esp_sleep_enable_timer_wakeup(30ULL * 1000000);
+  prefs.end();
+  Serial.flush();
+  esp_deep_sleep_start();
+}
+
 void setup() {
   Serial.begin(115200);
-
+  rtc_gpio_deinit(GPIO_NUM_21);
+  rtc_gpio_deinit(GPIO_NUM_0);
   pinMode(button_pin, INPUT_PULLUP);
+  pinMode(boot_pin, INPUT_PULLUP);
+  WiFi.persistent(false);
+  if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER) {
+    sleepBoard();
+    return;
+  }
 
-  prefs.begin("app", false);
+  bool storage = prefs.begin("app", false);
+  loadBusSettings(settings);
   epd_init();
   correct_refv();
 
-  Mode mode = (Mode)prefs.getInt("mode", 0);
-
-  uint64_t status = esp_sleep_get_ext1_wakeup_status();
-  Serial.printf("Pin wakeup status: %i\n", status);
-  if (status & _BV(button_pin)) {
-    mode = switch_mode((Mode)mode);
-    prefs.putInt("mode", (int)mode);
+  Mode mode = (Mode)busMode(storage ? prefs.getInt("mode", 0) : 0);
+  uint64_t status = esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT1
+    ? esp_sleep_get_ext1_wakeup_status() : 0;
+  if (status & (1ULL << button_pin)) {
+    mode = switch_mode(mode);
+    if (storage) prefs.putInt("mode", (int)mode);
   }
 
   Serial.printf("Processing mode: %i\n", mode);
   switch (mode) {
     case MODE_0:
-      process_station_info(station_id_1, platform_1);
+      process_station_info(settings.id[0], settings.platform[0]);
       break;
     case MODE_1:
-      process_station_info(station_id_2, platform_2);
+      process_station_info(settings.id[1], settings.platform[1]);
       break;
   }
 
-  prefs.end();
-  esp_sleep_enable_ext1_wakeup(_BV(boot_pin) | _BV(button_pin), ESP_EXT1_WAKEUP_ANY_LOW);
-  esp_deep_sleep_start();
+  sleepBoard();
 }
 
 void correct_refv() {
@@ -102,16 +136,25 @@ void correct_refv() {
   }
 }
 
-void wifi_on() {
+bool wifi_on() {
+  Preferences shared;
+  ConnectionSettings connection{};
+  if (shared.begin("dashboard", true)) {
+    connection = readConnection(shared);
+    shared.end();
+  }
+  if (!connection.ssid[0]) return false;
+  const char* ssid = connection.ssid;
+  const char* pass = connection.password;
   String bssid_str = prefs.getString("bssid", "");
   uint8_t* bssid_ptr = nullptr;
   uint8_t bssid_bytes[6];
-  if (bssid_str.length() > 0) {
+  if (prefs.getString("cacheSsid", "") == ssid && bssid_str.length() == 17) {
     // parse "AA:BB:CC:DD:EE:FF" into bytes
-    sscanf(bssid_str.c_str(), "%hhx:%hhx:%hhx:%hhx:%hhx:%hhx",
+    int parsed = sscanf(bssid_str.c_str(), "%hhx:%hhx:%hhx:%hhx:%hhx:%hhx",
            &bssid_bytes[0], &bssid_bytes[1], &bssid_bytes[2],
            &bssid_bytes[3], &bssid_bytes[4], &bssid_bytes[5]);
-    bssid_ptr = bssid_bytes;
+    if (parsed == 6) bssid_ptr = bssid_bytes;
   }
 
   bool is_fast_connect = false;
@@ -121,11 +164,10 @@ void wifi_on() {
     int channel = prefs.getInt("channel");
     IPAddress ip, gateway, subnet;
 
-    ip.fromString(prefs.getString("ip", ""));
-    gateway.fromString(prefs.getString("gateway", ""));
-    subnet.fromString(prefs.getString("subnet", ""));
-
-    WiFi.config(ip, gateway, subnet, gateway);
+    bool valid = ip.fromString(prefs.getString("ip", ""))
+      && gateway.fromString(prefs.getString("gateway", ""))
+      && subnet.fromString(prefs.getString("subnet", ""));
+    if (valid) WiFi.config(ip, gateway, subnet, gateway);
 
     Serial.print("Fast Connecting to WiFi\n");
     WiFi.begin(ssid, pass, channel, bssid_ptr);
@@ -135,7 +177,7 @@ void wifi_on() {
   }
 
   unsigned long start = millis();
-  unsigned long timeout = 3000;
+  unsigned long timeout = is_fast_connect ? 3000 : 12000;
 
   while (WiFi.status() != WL_CONNECTED && millis() - start < timeout) {
     Serial.print(".");
@@ -159,10 +201,9 @@ void wifi_on() {
 
   if (WiFi.status() == WL_CONNECTED) {
     Serial.println("\nConnected to the WiFi network");
-    Serial.print("Local ESP32 IP: ");
-    Serial.println(WiFi.localIP());
 
     if (!is_fast_connect) {
+      prefs.putString("cacheSsid", ssid);
       prefs.putString("bssid", WiFi.BSSIDstr());
       prefs.putInt("channel", WiFi.channel());
       prefs.putString("ip", WiFi.localIP().toString());
@@ -183,6 +224,7 @@ void wifi_on() {
   } else {
     Serial.println("\nFailed to connect");
   }
+  return WiFi.status() == WL_CONNECTED && time(nullptr) >= 1000000000;
 }
 
 Mode switch_mode(Mode current) {
@@ -195,13 +237,13 @@ void process_station_info(const char* station_id, const char* platform_filter) {
 
   epd_poweron();
   epd_clear();
-  wifi_on();
+  bool online = wifi_on();
 
   time_t now;
   time(&now);
 
   // get first part of request
-  String json = request_station_info(station_id, now);
+  String json = online ? request_station_info(station_id, now) : "";
   StationInfo info = parse_station_info(json, platform_filter, max_display_items);
   Serial.println("Initial station info:\n");
   log_station_info(info);
@@ -254,6 +296,7 @@ void process_station_info(const char* station_id, const char* platform_filter) {
     int items_to_fetch = max_display_items - items_count;
     json = request_station_info(station_id, last_ts);
     info = parse_station_info(json, platform_filter, items_to_fetch);
+    if (info.name == "" || !info.last_ts || info.last_ts < last_ts) break;
     Serial.println("Extra station info:\n");
     log_station_info(info);
 
@@ -304,28 +347,31 @@ String get_battery_pct() {
 }
 
 String request_station_info(const char* station_id, time_t timestamp) {
+  WiFiClientSecure tls;
+  tls.setCACert(roots);
+  tls.setHandshakeTimeout(8);
   HTTPClient http;
+  http.useHTTP10(true);
+  http.setConnectTimeout(8000);
+  http.setTimeout(8000);
 
   char uri[256];
-  snprintf(uri, sizeof(uri), "https://webapi.vvo-online.de/dm?stopid=%s&limit=%u&time=%s", station_id, departures_per_request, get_iso_time(timestamp).c_str());
-  Serial.printf("Sending request\n%s\n", uri);
-  http.begin(uri);
+  int length = snprintf(uri, sizeof(uri),
+    "https://webapi.vvo-online.de/dm?stopid=%s&format=json&limit=%u&time=%s",
+    station_id, departures_per_request, get_iso_time(timestamp).c_str());
+  if (length < 0 || static_cast<size_t>(length) >= sizeof uri || !http.begin(tls, uri)) return "";
   int httpCode = http.GET();
-  Serial.printf("HTTP code: %d\n", httpCode);
-
+  int size = http.getSize();
   String payload;
-  if (httpCode == HTTP_CODE_OK) {
-    payload = http.getString();
-  }
-
+  if (httpCode == HTTP_CODE_OK && size > 0 && size <= 32768) payload = http.getString();
   http.end();
   return payload;
 }
 
-StationInfo parse_station_info(String input, const char* platform_filter, int departures_to_parse) {
+StationInfo parse_station_info(const String& input, const char* platform_filter, int departures_to_parse) {
   StationInfo info;
 
-  StaticJsonDocument<6144> doc;
+  DynamicJsonDocument doc(16384);
   DeserializationError error = deserializeJson(doc, input);
 
   if (error) {
@@ -334,27 +380,25 @@ StationInfo parse_station_info(String input, const char* platform_filter, int de
     return StationInfo{};
   }
 
-  info.name = doc["Name"].as<String>();
-  info.place = doc["Place"].as<String>();
+  if (!validBusResponse(doc)) return StationInfo{};
+  info.name = safeBusText(doc["Name"].as<const char*>());
+  info.place = safeBusText(doc["Place"].as<const char*>());
 
   for (JsonObject departure : doc["Departures"].as<JsonArray>()) {
-    if (info.count >= departures_to_parse) {
+    if (info.count >= max_display_items || info.count >= static_cast<unsigned int>(departures_to_parse)) {
       break;
     }
 
-    const char* platform_name = departure["Platform"]["Name"];
     const time_t scheduled_time = convert_ms_timestamp(departure["ScheduledTime"]);
-    info.last_ts = scheduled_time;
-    if (platform_filter && platform_filter[0] != '\0' && platform_name && strcmp(platform_filter, platform_name) != 0) {
-      continue;
-    }
+    if (scheduled_time) info.last_ts = scheduled_time;
+    BusDepartureFields fields{};
+    if (!parseBusDeparture(departure, platform_filter, fields)) continue;
 
     Departure dep;
-
-    dep.platform = String(platform_name ? platform_name : "");
-    dep.line_name = departure["LineName"].as<String>();
-    dep.direction = departure["Direction"].as<String>();
-    dep.real_time = convert_ms_timestamp(departure["RealTime"]);
+    dep.platform = String(fields.platform ? fields.platform : "");
+    dep.line_name = safeBusText(fields.line);
+    dep.direction = safeBusText(fields.direction);
+    dep.real_time = static_cast<time_t>(fields.actual);
     dep.scheduled_time = scheduled_time;
     dep.state = departure["State"].as<String>();
 
@@ -367,7 +411,7 @@ StationInfo parse_station_info(String input, const char* platform_filter, int de
 String get_station_title(const StationInfo& info) {
   char buf[128];
   snprintf(buf, sizeof(buf), "%s - %s", info.place.c_str(), info.name.c_str());
-  return buf;
+  return safeBusLine(buf, EPD_WIDTH - 10);
 }
 
 String get_departures(const StationInfo& info, unsigned int start_ind, unsigned int max_count) {
@@ -376,7 +420,15 @@ String get_departures(const StationInfo& info, unsigned int start_ind, unsigned 
   unsigned int bytes_written = 0;
 
   for (int i = 0; i < info.count && i < max_count; i++) {
-    bytes_written += snprintf(buf + bytes_written, sizeof(buf) - bytes_written, "%u) %s\n", i + start_ind, get_departure_info(info.departures[i]).c_str());
+    char line[260];
+    snprintf(line, sizeof line, "%u) %s", i + start_ind, get_departure_info(info.departures[i]).c_str());
+    String fitted = safeBusLine(line, EPD_WIDTH - 50);
+    int written = snprintf(buf + bytes_written, sizeof(buf) - bytes_written, "%s\n", fitted.c_str());
+    if (written < 0 || static_cast<size_t>(written) >= sizeof(buf) - bytes_written) {
+      buf[bytes_written] = 0;
+      break;
+    }
+    bytes_written += written;
   }
 
   return buf;
@@ -401,7 +453,7 @@ String get_departure_info(const Departure& dep) {
   } else {
     snprintf(buf, sizeof(buf), "%s - %s: %s(%s)", dep.line_name.c_str(), dep.direction.c_str(), get_short_time_string(dep.scheduled_time).c_str(), diffStr.c_str());
   }
-  return buf;
+  return safeBusText(buf);
 }
 
 void log_station_info(const StationInfo& info) {
@@ -423,17 +475,7 @@ void log_station_info(const StationInfo& info) {
 }
 
 time_t convert_ms_timestamp(String ms_timestamp) {
-  int start = ms_timestamp.indexOf('(');
-  int end = ms_timestamp.indexOf('-');
-
-  if (start < 0 || end < 0 || end <= start + 1) {
-    return 0;
-  }
-
-  String ms_str = ms_timestamp.substring(start + 1, end);
-  const char* c = ms_str.c_str();
-  long long ms = strtoll(c, nullptr, 10);
-  return ms / 1000;
+  return static_cast<time_t>(busTimestamp(ms_timestamp.c_str()));
 }
 
 String get_iso_time(time_t ts) {

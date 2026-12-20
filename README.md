@@ -24,7 +24,7 @@ Reference hardware files are in the [LilyGo-EPD47 schematics](https://github.com
 
 - `apps/Dashboard` is the current dashboard.
 - `apps/DashboardPreview` is the static layout preview.
-- `apps/BusScheduler` is the original scheduler. Its private `secrets.h` was not present in the cloned repository.
+- `apps/BusScheduler` is the two-stop scheduler configured through the firmware manager.
 
 The Dashboard and FirmwareUpdater share QR setup and Wi-Fi settings. The updater opens setup when connection settings are missing. Hold GPIO21 for two seconds during updater startup to edit them. Join the temporary LilyGo-Setup network using the displayed QR code or password, then scan the second QR code. Enter the firmware manager HTTP origin and save. Saved passwords are never displayed. Leaving the password blank preserves it for the same Wi-Fi name. Setup expires after five minutes without a request. Dashboard setup also retains its stop and weather fields.
 
@@ -55,7 +55,7 @@ See [bootloader installation and recovery](bootloader/README.md) for the one-tim
 
 From the repository root, run `make Dashboard`, `make DashboardPreview`, `make BusScheduler`, or `make FirmwareUpdater`. Run `make` to build all four. Each app's binaries are exported to `build/firmware/<App>/` and intermediate files go to `build/cache/<App>/`. Use the `<App>.ino.bin` application image for the firmware manager.
 
-Install GNU Make, Arduino CLI, ESP32 Arduino core 2.0.17, ArduinoJson 6.21.5 and the LilyGo-EPD47 library. The ESP32 core provides the QR code encoder. The Makefile includes the shared LilyGoSetup library. BusScheduler requires its private `secrets.h` from `secrets.example.h`.
+Install GNU Make, Arduino CLI, ESP32 Arduino core 2.0.17, ArduinoJson 6.21.5 and the LilyGo-EPD47 library. The ESP32 core provides the QR code encoder. The Makefile includes the shared LilyGoSetup library. BusScheduler uses the updater saved Wi-Fi and manager configuration.
 
 Override tool paths as needed, for example in PowerShell
 

@@ -4,5 +4,11 @@
   "config_template": "config-template.txt",
   "preview": "assets/preview.png",
   "description": "A simple departure board for two stops.",
-  "default_values": {}
+  "default_values": {
+    "stop_1_id": "33000736",
+    "stop_1_platform": "1",
+    "stop_2_id": "33000733",
+    "stop_2_platform": "4"
+  },
+  "config_format": "json"
 }
