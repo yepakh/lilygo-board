@@ -9,6 +9,7 @@ struct BusRow {
   char direction[128];
   time_t scheduled;
   time_t actual;
+  int displayLine;
 };
 
 inline void copyBusLabel(char* target, size_t capacity, const char* source) {

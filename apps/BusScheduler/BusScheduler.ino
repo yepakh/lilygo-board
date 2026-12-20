@@ -71,6 +71,7 @@ void showPage() {
 
 BusRow rows[maxBusDepartures]{};
 int rowCount = 0;
+int nextDisplayLine = 0;
 char stationTitle[128]{};
 int adcVref = 1100;
 class LimitedReader {
@@ -135,7 +136,7 @@ bool fetchPage(int stop, time_t requestTime, time_t& lastTime) {
   BusRow batch[maxBusDepartures]{};
   int count = 0;
   if (!parseBusDepartures(data, settings.platform[stop], time(nullptr), stationTitle, batch, count, &lastTime)) return false;
-  for (int i = 0; i < count && rowCount < maxBusDepartures; ++i) rows[rowCount++] = batch[i];
+  appendBusBatch(rows, rowCount, nextDisplayLine, batch, count);
   return true;
 }
 

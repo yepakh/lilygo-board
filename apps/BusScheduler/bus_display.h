@@ -3,6 +3,17 @@
 #include <time.h>
 #include "bus_response.h"
 
+// Each original batch ended with a newline. write_string also processes the
+// empty final line, leaving one font advance before the next batch.
+inline void appendBusBatch(BusRow (&rows)[maxBusDepartures], int& count, int& nextLine,
+                           const BusRow (&batch)[maxBusDepartures], int batchCount) {
+  for (int i = 0; i < batchCount && i < maxBusDepartures && count < maxBusDepartures; ++i) {
+    rows[count] = batch[i];
+    rows[count++].displayLine = nextLine++;
+  }
+  ++nextLine;
+}
+
 // Preserve the original FiraSans positions and text formatting.
 template <typename Draw>
 void drawOriginalBusBoard(Draw draw, const char* title,
@@ -26,6 +37,6 @@ void drawOriginalBusBoard(Draw draw, const char* title,
     char text[256];
     snprintf(text, sizeof text, "%d) %s - %s: %s%s", i + 1, rows[i].line,
              rows[i].direction, scheduled, delay);
-    draw(50, 100 + i * fontAdvance, text);
+    draw(50, 100 + rows[i].displayLine * fontAdvance, text);
   }
 }
