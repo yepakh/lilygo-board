@@ -34,7 +34,7 @@ the elapsed time at a successful `app_ready` event. Trial duration is available
 when trial start and confirmation share a session. A rollback after a reboot
 has no comparable elapsed-time origin.
 
-The board posts up to 12 events to `POST /api/diagnostics/events`. The body has
+The board posts up to 8 events to `POST /api/diagnostics/events`. The body has
 `board` and `events`. Each event has `session`, `seq`, `app`, `type`,
 `elapsed_ms`, `outcome`, `code`, `base_version`, `app_version`, `wall_time`,
 `lost`, `reset` and `wake`. Allowed values are defined in

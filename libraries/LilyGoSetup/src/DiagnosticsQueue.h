@@ -4,8 +4,8 @@
 #include <string.h>
 
 // Fixed records keep the queue independent of Wi-Fi, JSON and the ESP runtime.
-constexpr size_t DIAGNOSTIC_CAPACITY = 24;
-constexpr size_t DIAGNOSTIC_BATCH = 12;
+constexpr size_t DIAGNOSTIC_CAPACITY = 12;
+constexpr size_t DIAGNOSTIC_BATCH = 8;
 enum class DiagnosticApp : uint8_t { Updater, Dashboard, BusScheduler, Other };
 enum class DiagnosticType : uint8_t {
   Boot, UpdaterSelect, DownloadStart, DownloadEnd, VerifyStart, VerifyEnd,

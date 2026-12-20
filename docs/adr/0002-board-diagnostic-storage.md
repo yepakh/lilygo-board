@@ -2,7 +2,7 @@
 
 ## Decision
 
-Store up to 24 diagnostic events in the existing NVS partition. Write an event
+Store up to 12 diagnostic events in the existing NVS partition. Write an event
 to a spare ring position, then publish an alternating header. Each header
 includes a checksum of the reconstructed queue. A reset during a write leaves
 the previous header and its events available. Acknowledgements advance the

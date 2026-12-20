@@ -90,7 +90,8 @@ void testRing() {
     assert(interruptedAck.ack(batch[DIAGNOSTIC_BATCH - 1]));
     DiagnosticsQueue<DiagnosticRingStore<FakePreferences>> reboot(store);
     reboot.load();
-    assert(reboot.peek(batch) == DIAGNOSTIC_BATCH && batch[0].seq == 4 + DIAGNOSTIC_BATCH);
+    assert(reboot.peek(batch) == DIAGNOSTIC_CAPACITY - DIAGNOSTIC_BATCH &&
+           batch[0].seq == 4 + DIAGNOSTIC_BATCH);
   }
   FakePreferences::values = saved;
   FakePreferences::failAt = 0;
@@ -103,7 +104,8 @@ void testRing() {
   assert(eventKeys == DIAGNOSTIC_CAPACITY - DIAGNOSTIC_BATCH);
   DiagnosticsQueue<DiagnosticRingStore<FakePreferences>> afterAck(store);
   afterAck.load();
-  assert(afterAck.peek(batch) == DIAGNOSTIC_BATCH && batch[0].seq == 4 + DIAGNOSTIC_BATCH);
+  assert(afterAck.peek(batch) == DIAGNOSTIC_CAPACITY - DIAGNOSTIC_BATCH &&
+         batch[0].seq == 4 + DIAGNOSTIC_BATCH);
 }
 
 void testSharedCapacity() {
@@ -119,6 +121,9 @@ void testSharedCapacity() {
   FakePreferences prefs;
   uint8_t journal[4128]{}, config[2049]{};
   assert(prefs.putBytes("pending", journal, sizeof journal) == sizeof journal);
+  assert(prefs.putBytes("fwconfig", config, sizeof config) == sizeof config);
+  // Preferences must allocate the replacement before releasing the old value.
+  memset(config, 1, sizeof config);
   assert(prefs.putBytes("fwconfig", config, sizeof config) == sizeof config);
   DiagnosticEvent batch[DIAGNOSTIC_BATCH];
   for (unsigned cycle = 0; cycle < 100; ++cycle) {
@@ -149,11 +154,11 @@ int main() {
   store.interrupt = false;
   DiagnosticsQueue<MemoryStore> reboot(store);
   reboot.load();
-  assert(reboot.peek(batch) == DIAGNOSTIC_BATCH);
+  assert(reboot.peek(batch) == DIAGNOSTIC_CAPACITY - DIAGNOSTIC_BATCH);
   assert(batch[0].seq == DIAGNOSTIC_BATCH + 2);
   assert(reboot.begin("fedcba9876543210fedcba9876543210", DiagnosticApp::Updater, "bad secret", nullptr));
   assert(reboot.record(DiagnosticType::Boot, DiagnosticOutcome::None, DiagnosticCode::None, 1, 0));
-  assert(reboot.ack(batch[DIAGNOSTIC_BATCH - 1]));
+  assert(reboot.ack(batch[DIAGNOSTIC_CAPACITY - DIAGNOSTIC_BATCH - 1]));
   size_t count = reboot.peek(batch);
   while (count == DIAGNOSTIC_BATCH) {
     assert(reboot.ack(batch[count - 1]));
