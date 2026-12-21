@@ -104,7 +104,6 @@ void setup() {
   diagnosticBegin(DiagnosticApp::Updater);
   // Keep the updater compatibility marker in the image for release validation.
   Serial.println(baseImageMarker);
-  delay(1000);
   rtc_gpio_deinit(GPIO_NUM_21);
   pinMode(setupButton, INPUT_PULLUP);
   pinMode(0, INPUT_PULLUP);

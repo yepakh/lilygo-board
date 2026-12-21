@@ -24,6 +24,24 @@ response. A failed clock sync retries after six hours. The first occurrence of a
 repeated Berlin time is used in autumn. A skipped spring time runs at the first
 available local minute.
 
+After connecting to Wi-Fi, the board requests UTC time from the configured
+Firmware Manager with a 300 ms deadline for a valid RTC or 900 ms for an
+invalid clock. Each deadline includes DNS and the complete HTTP response. The manager host clock
+must be accurate and the LAN trusted. The board validates the response and
+sets the system clock. If the manager is unavailable or invalid, a usable RTC
+continues immediately while NTP starts in the background. Without a usable
+RTC, the board waits up to ten seconds for the existing NTP fallback. Berlin
+local time and daylight saving rules remain unchanged. The external weather and
+transit requests continue to validate TLS certificates.
+
+Diagnostics record separate transit and weather durations and the clock source.
+Uploads run in a background task after Wi-Fi connects and never block the data
+requests. Older managers accept the stored Stage records as generic events.
+The serial log reports free internal heap, largest block, heap low-water mark
+and free PSRAM while each TLS connection is alive. Compare these readings with
+the separate request durations on a physical board before considering
+concurrent requests. These readings do not establish peak overlap safety alone.
+
 Build with `make DailyDashboard` using the root board and partition settings.
 Run `make test-daily-dashboard` with C++11 and ArduinoJson 6.21.5. Set
 `ARDUINOJSON_DIR` if needed. Run `python simulator/build.py` and

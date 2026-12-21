@@ -12,7 +12,8 @@ class DailySetupFlowTests(unittest.TestCase):
         self.assertTrue(call)
         before_render, render, after_render = after.partition("renderDaily(")
         self.assertTrue(render)
-        self.assertNotRegex(before_render, r"\b(?:sleepDaily|return)\b")
+        # Value-returning callbacks do not exit setup().
+        self.assertNotRegex(before_render, r"\bsleepDaily\b|\breturn\s*;")
         self.assertRegex(before, r"if\s*\(\s*middleSetup\s*\|\|\s*!connection\.ssid\[0\]\s*\)\s*$")
         self.assertIn("showPage();", after_render)
         self.assertIn("sleepDaily(!pageShown);", after_render)

@@ -78,6 +78,9 @@ inline void diagnosticRecord(DiagnosticType type, DiagnosticOutcome outcome = Di
   diagnosticQueue().record(type, outcome, code, millis(), diagnosticWall());
   xSemaphoreGive(mutex);
 }
+inline void diagnosticRecordDetail(DiagnosticDetail detail, DiagnosticOutcome outcome = DiagnosticOutcome::None) {
+  diagnosticRecord(DiagnosticType::Stage, outcome, diagnosticDetailCode(detail));
+}
 inline void diagnosticBegin(DiagnosticApp app, const char* base = nullptr, const char* version = nullptr) {
   if (diagnosticMutex()) return;
   diagnosticMutex() = xSemaphoreCreateMutex();

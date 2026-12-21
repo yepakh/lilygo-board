@@ -83,6 +83,12 @@ test-weather-dashboard:
 .PHONY: test-daily-dashboard
 test-daily-dashboard:
 	mkdir -p build/tests
+	$(CXX) -std=c++11 -Wall -Wextra -Werror -I libraries/LilyGoDashboard/src apps/DailyDashboard/tests/daily_time_response_test.cpp -o build/tests/daily-time-response-test
+	./build/tests/daily-time-response-test
+	$(CXX) -std=c++11 -Wall -Wextra -Werror apps/DailyDashboard/tests/daily_refresh_test.cpp -o build/tests/daily-refresh-test
+	./build/tests/daily-refresh-test
+	$(CXX) -std=c++11 -Wall -Wextra -Werror -I libraries/LilyGoDashboard/src apps/DailyDashboard/tests/daily_clock_test.cpp -o build/tests/daily-clock-test
+	./build/tests/daily-clock-test
 	$(CXX) -std=c++11 -Wall -Wextra -Werror apps/DailyDashboard/tests/daily_buttons_test.cpp -o build/tests/daily-buttons-test
 	./build/tests/daily-buttons-test
 	$(CXX) -std=c++11 -Wall -Wextra -Werror -I libraries/LilyGoDashboard/src apps/DailyDashboard/tests/daily_schedule_test.cpp -o build/tests/daily-schedule-test

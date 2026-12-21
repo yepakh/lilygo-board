@@ -122,6 +122,53 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertEqual(diagnostics.timeline(self.db, 'AABBCCDDEEFF')['summary']['trial_ms'],
                          {'count': 1, 'average': 25})
 
+    def test_daily_timings_and_clock_sources_preserve_legacy_events(self):
+        kinds = [
+            ('stage', 5, 'ok'), ('clock_start', 10, 'none'),
+            ('clock_manager_end', 30, 'error'), ('clock_rtc', 31, 'ok'),
+            ('clock_end', 32, 'ok'), ('transit_start', 40, 'none'),
+            ('transit_end', 140, 'error'), ('weather_start', 150, 'none'),
+            ('weather_end', 350, 'ok'),
+        ]
+        self.ingest('AABBCCDDEEFF', [event(i, type=kind, elapsed_ms=elapsed, outcome=outcome)
+                                      for i, (kind, elapsed, outcome) in enumerate(kinds)])
+        summary = diagnostics.timeline(self.db, 'AABBCCDDEEFF')['summary']
+        self.assertEqual(summary['transit_ms'], {'count': 1, 'average': 100})
+        self.assertEqual(summary['weather_ms'], {'count': 1, 'average': 200})
+        self.assertEqual(summary['clock_sources'], {'manager': 0, 'rtc': 1, 'ntp': 0, 'unavailable': 0})
+        self.assertEqual(summary['clock_success'], 1)
+
+    def test_source_timings_do_not_pair_across_sessions_or_apps(self):
+        self.ingest('AABBCCDDEEFF', [
+            event(0, type='transit_start', elapsed_ms=10),
+            event(1, type='transit_end', elapsed_ms=20, app='other'),
+            event(0, type='weather_end', elapsed_ms=30, session='b' * 32),
+        ])
+        summary = diagnostics.timeline(self.db, 'AABBCCDDEEFF')['summary']
+        self.assertEqual(summary['transit_ms']['count'], 0)
+        self.assertEqual(summary['weather_ms']['count'], 0)
+
+    def test_daily_stage_markers_decode_only_for_the_matching_version(self):
+        markers = [
+            ('none', 'none', 'transit_start'), ('ok', 'network', 'transit_end'),
+            ('none', 'other', 'weather_start'), ('error', 'http', 'weather_end'),
+            ('error', 'invalid', 'clock_manager_end'), ('ok', 'storage', 'clock_rtc'),
+            ('error', 'timeout', 'clock_ntp_end'),
+            ('ok', 'other', 'stage'), ('error', 'unavailable', 'stage'),
+            ('error', 'storage', 'stage'),
+        ]
+        records = [event(i, app='other', app_version='daily-1.2', type='stage',
+                         outcome=outcome, code=code)
+                   for i, (outcome, code, _) in enumerate(markers)]
+        self.ingest('AABBCCDDEEFF', records)
+        # Retries still compare the original stored payload.
+        self.ingest('AABBCCDDEEFF', records)
+        result = diagnostics.timeline(self.db, 'AABBCCDDEEFF', limit=20)
+        self.assertEqual([e['type'] for e in reversed(result['events'])], [m[2] for m in markers])
+        self.assertEqual(diagnostics.timeline(self.db, 'AABBCCDDEEFF', kind='weather_end')['events'][0]['code'], 'network')
+        old = event(app='other', app_version='daily-1.1', type='stage', outcome='ok', code='network')
+        self.assertEqual(diagnostics.display_event(old), old)
+
 
 if __name__ == '__main__':
     unittest.main()

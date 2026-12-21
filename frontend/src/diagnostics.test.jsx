@@ -37,6 +37,19 @@ it("shows timings, unknown samples and filters the selected board", async () => 
   await waitFor(() => expect(fetcher.mock.calls.some(([path]) => path.includes("type=wifi_end"))).toBe(true));
 });
 
+it("shows separate daily timings and clock sources", async () => {
+  const dailySummary = { ...summary, transit_ms: { count: 2, average: 180 },
+    weather_ms: { count: 1, average: 240 }, clock_sources: { manager: 2, rtc: 1, ntp: 0, unavailable: 1 } };
+  vi.stubGlobal("fetch", vi.fn(async (path) => path === "/api/diagnostics/boards"
+    ? response([{ board: "AABBCCDDEEFF", latest_received: 1700000000000 }])
+    : response({ summary: dailySummary, range: { count: 1 }, events: [], next_before: null })));
+  render(<DiagnosticsPage />);
+  await screen.findByText("180 ms · 2 samples");
+  expect(screen.getByText("240 ms · 1 samples")).toBeTruthy();
+  expect(screen.getByText("2 manager · 1 RTC · 0 NTP · 1 unavailable")).toBeTruthy();
+  expect(screen.getByRole("option", { name: "weather end" })).toBeTruthy();
+});
+
 it("ignores an older page after the filter changes", async () => {
   let resolveOld;
   const pending = new Promise((resolve) => { resolveOld = resolve; });
