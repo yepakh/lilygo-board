@@ -8,7 +8,7 @@ SETUP = SOURCE.split("void setup() {", 1)[1].split("void loop()", 1)[0]
 
 class DailySetupFlowTests(unittest.TestCase):
     def test_boot_is_the_daily_start_marker(self):
-        self.assertIn('diagnosticBegin(DiagnosticApp::Other, nullptr, "daily-1.2")', SETUP)
+        self.assertIn('diagnosticBegin(DiagnosticApp::Other, nullptr, "daily-1.3")', SETUP)
         self.assertNotIn("diagnosticRecord(DiagnosticType::AppStart)", SETUP)
         self.assertIn("diagnosticRecord(DiagnosticType::AppReady", SETUP)
 

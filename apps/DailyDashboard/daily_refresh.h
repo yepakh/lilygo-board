@@ -1,18 +1,45 @@
 #pragma once
+#include <stddef.h>
+#include <stdint.h>
 
 enum class DailyRefreshStep { TransitStart, TransitEnd, WeatherStart, WeatherEnd };
 struct DailyRefreshResult { bool transit, weather; };
 
-// Fetch both sources independently, even if the first request fails.
-template<class Transit, class Weather, class Report>
-DailyRefreshResult dailyRefreshSources(Transit transit, Weather weather, Report report) {
-  report(DailyRefreshStep::TransitStart, false);
-  bool t = transit();
-  report(DailyRefreshStep::TransitEnd, t);
-  report(DailyRefreshStep::WeatherStart, false);
-  bool w = weather();
-  report(DailyRefreshStep::WeatherEnd, w);
-  return {t, w};
+// Conservative admission limits for two TLS clients and the transit task.
+// Actual TLS allocations can still fail, so each source retains its own result.
+inline bool dailyParallelMemoryAvailable(size_t internal, size_t largest, size_t psram) {
+  return internal >= 120 * 1024 && largest >= 48 * 1024 && psram >= 48 * 1024;
+}
+
+// The runner either executes both jobs and joins them, or starts neither.
+// Reports are delivered by the caller in time order after the join.
+template<class Clock, class Transit, class Weather, class Runner, class Report>
+DailyRefreshResult dailyRefreshSources(Clock now, Transit transit, Weather weather,
+                                       Runner run, Report report) {
+  struct Trace { uint32_t start, end; bool ok; } t{}, w{};
+  uint32_t origin = now();
+  auto fetchTransit = [&]() { t.start = now(); t.ok = transit(); t.end = now(); };
+  auto fetchWeather = [&]() { w.start = now(); w.ok = weather(); w.end = now(); };
+  if (!run(fetchTransit, fetchWeather)) {
+    fetchTransit();
+    fetchWeather();
+  }
+  struct Mark { DailyRefreshStep step; uint32_t time; bool ok; };
+  Mark marks[] = {
+    {DailyRefreshStep::TransitStart, t.start, false}, {DailyRefreshStep::TransitEnd, t.end, t.ok},
+    {DailyRefreshStep::WeatherStart, w.start, false}, {DailyRefreshStep::WeatherEnd, w.end, w.ok}
+  };
+  // Unsigned offsets also order marks correctly across millis() rollover.
+  for (size_t i = 1; i < 4; ++i) {
+    Mark mark = marks[i];
+    size_t j = i;
+    while (j && uint32_t(marks[j - 1].time - origin) > uint32_t(mark.time - origin)) {
+      marks[j] = marks[j - 1]; --j;
+    }
+    marks[j] = mark;
+  }
+  for (const auto& mark : marks) report(mark.step, mark.ok, mark.time);
+  return {t.ok, w.ok};
 }
 
 // Keep a matching saved snapshot when its source fails. Successful empty

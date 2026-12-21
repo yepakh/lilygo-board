@@ -5,6 +5,7 @@
 #include <ArduinoJson.h>
 #include "roots.h"
 #include "daily_chunks.h"
+#include "daily_fetch_dns.h"
 
 // Bound both the total response size and elapsed time, including trickle feeds.
 struct DailyReader {
@@ -53,7 +54,10 @@ inline bool dailyRequest(const char* host, const char* request, size_t limit,
   tls.setCACert(roots);
   tls.setHandshakeTimeout(8);
   tls.setTimeout(8);
-  bool connected = tls.connect(host, 443, 8000);
+  IPAddress address;
+  // Pass the original hostname to preserve SNI and certificate verification.
+  bool connected = dailyResolveFetch(host, address) &&
+                   tls.connect(address, 443, host, roots, nullptr, nullptr);
   // Capture internal heap and fragmentation while the TLS client is alive.
   // Hosts here are fixed public data providers and contain no configuration.
   Serial.printf("Daily TLS %s connected=%d heap=%u largest=%u min=%u psram=%u\n", host, connected,

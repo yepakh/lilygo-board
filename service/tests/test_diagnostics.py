@@ -186,6 +186,20 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertEqual(result['clock_sources']['unavailable'], 1)
         self.assertEqual(result['transit_ms']['count'], 1)
 
+    def test_daily_parallel_boundaries_measure_each_source(self):
+        markers = [
+            (100, 'ok', 'storage'), (110, 'none', 'none'), (120, 'none', 'other'),
+            (180, 'ok', 'http'), (350, 'error', 'network'),
+        ]
+        rows = [event(i, app='other', app_version='daily-1.3', type='stage',
+                      elapsed_ms=elapsed, outcome=outcome, code=code)
+                for i, (elapsed, outcome, code) in enumerate(markers)]
+        self.ingest('AABBCCDDEEFF', rows)
+        result = diagnostics.timeline(self.db, 'AABBCCDDEEFF')['summary']
+        self.assertEqual(result['clock_sources']['rtc'], 1)
+        self.assertEqual(result['transit_ms'], {'count': 1, 'average': 240})
+        self.assertEqual(result['weather_ms'], {'count': 1, 'average': 60})
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -5,7 +5,7 @@
 // This also leaves it near the tail for older updaters using FIFO eviction.
 struct DailyDetailBuffer {
   struct Entry { DiagnosticDetail detail; DiagnosticOutcome outcome; uint32_t elapsed, wall; };
-  Entry entries[3]{};
+  Entry entries[5]{};
   size_t count = 0;
   void add(DiagnosticDetail detail, DiagnosticOutcome outcome, uint32_t elapsed, uint32_t wall) {
     if (count < sizeof entries / sizeof entries[0]) entries[count++] = {detail, outcome, elapsed, wall};

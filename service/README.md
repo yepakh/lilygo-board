@@ -43,13 +43,14 @@ Transit and weather durations use separate start and end events from the same
 session and application. Clock source events distinguish manager, RTC and NTP
 success, and NTP failure. An RTC or NTP result indicates the manager could not
 provide time. Older events remain valid and missing pairs have no duration.
-Daily 1.2 stores these as Stage events with reserved outcome and code pairs.
-The manager decodes them only for the `other` app with version `daily-1.2`.
+Daily 1.2 and 1.3 store these as Stage events with reserved outcome and code pairs.
+The manager decodes them only for the `other` app with those versions.
 This keeps the NVS record format and enum values compatible with older updaters.
 The marker pairs are defined in `DiagnosticsQueue.h` and `diagnostics.py`.
-The clock result also marks the transit start, and transit completion marks
-the weather start. These three timestamps are appended together before sleep
-to preserve a complete trace through a failed upload and the next boot.
+In 1.2 the clock result marks transit start and transit completion marks weather
+start. In 1.3 each source has an explicit start and end, allowing overlap.
+The timestamps are appended together before sleep to preserve the trace
+through a failed upload and the next boot.
 
 The board posts up to 8 events to `POST /api/diagnostics/events`. The body has
 `board` and `events`. Each event has `session`, `seq`, `app`, `type`,
