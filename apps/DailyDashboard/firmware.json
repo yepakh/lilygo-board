@@ -1,0 +1,17 @@
+{
+  "name": "Daily Dashboard",
+  "binary": "../../build/firmware/DailyDashboard/DailyDashboard.ino.bin",
+  "config_template": "config-template.txt",
+  "preview": "assets/preview.png",
+  "description": "Six bus departures, compact weather and a daily kind word. Refreshes at the configured Berlin time.",
+  "default_values": {
+    "stop_id": "33000736",
+    "platform": "1",
+    "line": "66",
+    "location": "Dresden",
+    "latitude": "51.05",
+    "longitude": "13.74",
+    "refresh_time": "07:00"
+  },
+  "config_format": "json"
+}

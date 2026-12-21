@@ -9,6 +9,7 @@ import time
 import tkinter as tk
 from tkinter import ttk, messagebox
 import weather_sample
+import daily_sample
 
 HERE = Path(__file__).resolve().parent
 DATA = HERE / "sample.json"
@@ -23,7 +24,12 @@ def renderer_needs_build():
     repo = Path(os.environ.get("LILYGO_REPO", HERE.parent))
     sources = (HERE / "adapter.cpp", HERE / "graphics.c", HERE / "build.py",
                repo / "apps/Dashboard/Dashboard.ino", repo / "apps/WeatherDashboard/weather_render.h",
-               repo / "apps/WeatherDashboard/weather_model.h", repo / "libraries/LilyGoSetup/src/LilyGoDisplay.h")
+               repo / "apps/WeatherDashboard/weather_model.h", repo / "libraries/LilyGoSetup/src/LilyGoDisplay.h",
+               repo / "libraries/LilyGoDashboard/src/LilyGoWeatherRender.h",
+               repo / "libraries/LilyGoDashboard/src/LilyGoWeatherModel.h",
+               repo / "libraries/LilyGoDashboard/src/LilyGoBusPolicy.h",
+               repo / "apps/DailyDashboard/daily_render.h", repo / "apps/DailyDashboard/daily_model.h",
+               repo / "apps/DailyDashboard/daily_schedule.h", repo / "apps/DailyDashboard/daily_phrases.h")
     return any(path.exists() and path.stat().st_mtime > dll.stat().st_mtime for path in sources)
 
 
@@ -73,12 +79,15 @@ class BoardSimulator:
         self.root = root
         self.stop = 0
         self.held = False
-        self.app = "Weather" if "--weather" in sys.argv else "Transit"
+        self.app = "Daily" if "--daily" in sys.argv else "Weather" if "--weather" in sys.argv else "Transit"
         self.data = json.loads(DATA.read_text(encoding="utf-8")) if DATA.exists() else DEFAULT
         self.weather_data = json.loads(WEATHER_DATA.read_text(encoding="utf-8")) if WEATHER_DATA.exists() else weather_sample.DEFAULT
         weather_sample.validate(self.weather_data)
         self.offline = tk.BooleanVar(value=False)
         self.weather_view = tk.StringVar(value="Fresh")
+        self.daily_data = daily_sample.load()
+        self.transit_view = tk.StringVar(value="Fresh")
+        self.daily_weather_view = tk.StringVar(value="Fresh")
         self.app_choice = tk.StringVar(value=self.app)
         self.lib = ctypes.CDLL(str(HERE / "dashboard.dll"))
         self.draw = self.lib.draw_dashboard
@@ -89,14 +98,18 @@ class BoardSimulator:
         self.draw_weather.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_longlong, ctypes.c_char_p,
                                       ip, ip, ctypes.POINTER(ctypes.c_longlong), ip, ip, ip]
         self.draw_weather.restype = ctypes.POINTER(ctypes.c_ubyte)
+        self.draw_daily = self.lib.draw_daily
+        lp = ctypes.POINTER(ctypes.c_longlong)
+        self.draw_daily.argtypes = [ctypes.c_int]*3 + [ctypes.c_longlong]*3 + [ctypes.c_char_p]*3 + [ctypes.c_int, lp, ip, ip, ip, ip, lp, ip]
+        self.draw_daily.restype = ctypes.POINTER(ctypes.c_ubyte)
         root.title("LilyGo T5-4.7-S3 simulator")
         self.screen = tk.Label(root)
         self.screen.pack(padx=12, pady=12)
         controls = ttk.Frame(root); controls.pack()
-        choice = ttk.Combobox(controls, textvariable=self.app_choice, values=("Transit", "Weather"), state="readonly", width=9)
+        choice = ttk.Combobox(controls, textvariable=self.app_choice, values=("Transit", "Weather", "Daily"), state="readonly", width=9)
         choice.pack(side="left", padx=5)
         choice.bind("<<ComboboxSelected>>", self.select_app)
-        for name in ("BOOT", "GPIO21", "RESET"):
+        for name in ("GPIO21", "BOOT", "RESET"):
             b = ttk.Button(controls, text=name); b.pack(side="left", padx=5)
             b.bind("<ButtonPress-1>", lambda e,n=name: self.press(n))
             b.bind("<ButtonRelease-1>", lambda e,n=name: self.release(n))
@@ -106,20 +119,36 @@ class BoardSimulator:
             ttk.Radiobutton(weather_controls, text=value, value=value, variable=self.weather_view,
                             command=self.refresh).pack(side="left", padx=5)
         ttk.Button(weather_controls, text="Refresh", command=self.refresh).pack(side="left", padx=5)
+        daily_controls = ttk.Frame(root); daily_controls.pack(pady=5)
+        for title, variable in (("Transit", self.transit_view), ("Weather", self.daily_weather_view)):
+            ttk.Label(daily_controls, text=title).pack(side="left", padx=3)
+            choice = ttk.Combobox(daily_controls, textvariable=variable, values=("Fresh", "Saved", "Unavailable"), state="readonly", width=12)
+            choice.pack(side="left", padx=4)
+            choice.bind("<<ComboboxSelected>>", lambda e: self.refresh())
         ttk.Button(controls, text="Edit sample data", command=self.edit).pack(side="left")
-        self.status = tk.StringVar(value="Deep sleep — image retained. Hold GPIO21 for settings.")
+        self.status = tk.StringVar(value=self.sleep_status())
         ttk.Label(root, textvariable=self.status).pack(pady=8)
         self.refresh()
 
     def select_app(self, event=None):
         self.app = self.app_choice.get()
+        self.status.set(self.sleep_status())
         self.refresh()
+
+    def sleep_status(self):
+        button = "BOOT" if self.app == "Daily" else "GPIO21"
+        return f"Deep sleep — image retained. Hold {button} for settings."
 
     def show_pixels(self, ptr):
         packed = ctypes.string_at(ptr, 960*540//2)
         pixels = bytearray(960*540)
         pixels[0::2] = bytes((x & 15)*17 for x in packed)
         pixels[1::2] = bytes((x >> 4)*17 for x in packed)
+        self.show_grayscale(pixels)
+
+    def show_grayscale(self, pixels):
+        if len(pixels) != 960*540:
+            raise ValueError("Expected a complete 960x540 grayscale image")
         self.image = tk.PhotoImage(data=b"P5\n960 540\n255\n" + bytes(pixels), format="PPM")
         self.screen.configure(image=self.image)
 
@@ -135,6 +164,12 @@ class BoardSimulator:
 
     def refresh(self):
         try:
+            if self.app == "Daily":
+                views = [self.transit_view.get(), self.daily_weather_view.get()]
+                if self.offline.get():
+                    views = ["Saved" if view == "Fresh" else view for view in views]
+                self.show_grayscale(daily_sample.draw(self.lib, self.daily_data, *views))
+                return
             if self.app == "Weather":
                 self.refresh_weather()
                 return
@@ -149,34 +184,49 @@ class BoardSimulator:
             messagebox.showerror("Simulator error", str(exc)); raise
 
     def press(self, name):
-        if name == "GPIO21":
+        if name == ("BOOT" if self.app == "Daily" else "GPIO21"):
             self.held = False
             self.timer = self.root.after(2000, self.hold)
     def hold(self):
         self.held = True
+        if self.app == "Daily":
+            messagebox.showinfo("Wi-Fi setup", "The board opens Wi-Fi setup. The simulator does not connect to Wi-Fi.")
+            return
         self.edit()
     def release(self, name):
-        if name == "GPIO21":
+        if self.app == "Daily" and name == "BOOT":
             self.root.after_cancel(self.timer)
-            if self.held: return
-            if self.app == "Transit": self.stop ^= 1
+            if not self.held:
+                self.daily_screen = 0  # Daily currently has one screen.
+            self.status.set(self.sleep_status())
+            return
+        if name == "GPIO21":
+            if self.app != "Daily":
+                self.root.after_cancel(self.timer)
+                if self.held: return
+                if self.app == "Transit": self.stop ^= 1
         elif name == "RESET": self.stop = 0
         self.refresh()
-        self.status.set("Deep sleep — image retained. Hold GPIO21 for settings.")
+        self.status.set(self.sleep_status())
     def edit(self):
         dialog = tk.Toplevel(self.root); dialog.title("Sample data (JSON)")
         text = tk.Text(dialog, width=80, height=28); text.pack(fill="both", expand=True)
-        weather = getattr(self, "app", "Transit") == "Weather"
-        text.insert("1.0", json.dumps(self.weather_data if weather else self.data, indent=2, ensure_ascii=False))
+        app = getattr(self, "app", "Transit")
+        weather = app == "Weather"
+        daily = app == "Daily"
+        text.insert("1.0", json.dumps(self.daily_data if daily else self.weather_data if weather else self.data, indent=2, ensure_ascii=False))
         def save():
             try:
                 value=json.loads(text.get("1.0", "end"))
-                if weather:
+                if daily:
+                    daily_sample.validate(value)
+                elif weather:
                     weather_sample.validate(value)
                 else:
                     validate_sample_data(value)
-                (WEATHER_DATA if weather else DATA).write_text(json.dumps(value, indent=2, ensure_ascii=False), encoding="utf-8")
-                if weather: self.weather_data = value
+                (HERE / daily_sample.DEFAULT_FILE if daily else WEATHER_DATA if weather else DATA).write_text(json.dumps(value, indent=2, ensure_ascii=False), encoding="utf-8")
+                if daily: self.daily_data = value
+                elif weather: self.weather_data = value
                 else: self.data = value
                 self.refresh(); dialog.destroy()
             except Exception as exc: messagebox.showerror("Invalid data", str(exc), parent=dialog)

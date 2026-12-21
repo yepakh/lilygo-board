@@ -1,0 +1,265 @@
+#include <WiFi.h>
+#include <Wire.h>
+#include <Preferences.h>
+#include <driver/rtc_io.h>
+#include <LilyGoSetup.h>
+#include <LilyGoDiagnostics.h>
+#include "daily_render.h"
+#include "daily_fetch.h"
+#include "daily_buttons.h"
+
+Preferences sharedPrefs, dailyPrefs;
+ConnectionSettings connection{};
+DailySettings settings = defaultDailySettings();
+RTC_DATA_ATTR int64_t wakeTarget = 0;
+RTC_DATA_ATTR int wakeKind = 0;
+RTC_DATA_ATTR int screenIndex = 0;
+enum { WakeScheduled = 1, WakeRecovery, WakeRelease, WakeRefresh };
+int64_t lastDay = -1;
+DailySchedule pending{false, 0, weatherClockRetrySeconds};
+bool pageShown = false;
+
+struct DailyConfigStore {
+  unsigned char activeSlot() { return dailyPrefs.getUChar("configsel", 0) == 1 ? 1 : 0; }
+  const char* key(unsigned char slot) { return slot ? "config1" : "config0"; }
+  bool writeSlot(unsigned char slot, const char* value) {
+    return dailyPrefs.putString(key(slot), value) == strlen(value);
+  }
+  bool slotMatches(unsigned char slot, const char* value) {
+    return dailyPrefs.getString(key(slot), "") == value;
+  }
+  bool setActive(unsigned char slot) {
+    return dailyPrefs.putUChar("configsel", slot) == sizeof(unsigned char)
+      && dailyPrefs.getUChar("configsel", 2) == slot;
+  }
+};
+
+void loadDailySettings() {
+  DailyConfigStore store;
+  String saved = dailyPrefs.getString(store.key(store.activeSlot()), "");
+  Preferences incoming;
+  String record;
+  if (incoming.begin("fwconfig", true)) {
+    record = incoming.getString("config", "");
+    incoming.end();
+  }
+  restoreDailySettings(store, saved.c_str(), record.c_str(), settings);
+}
+
+bool loadDailyWeather(WeatherSnapshot& snapshot) {
+  WeatherCache cache{};
+  if (dailyPrefs.getBytesLength("weather") != sizeof cache
+      || dailyPrefs.getBytes("weather", &cache, sizeof cache) != sizeof cache
+      || !validWeatherCache(cache, settings.location, time(nullptr))) return false;
+  snapshot = cache.snapshot;
+  return true;
+}
+void saveDailyWeather(const WeatherSnapshot& snapshot) {
+  WeatherCache cache{};
+  cache.version = weatherCacheVersion; cache.location = settings.location; cache.snapshot = snapshot;
+  cache.checksum = weatherChecksum(&cache, offsetof(WeatherCache, checksum));
+  if (dailyPrefs.putBytes("weather", &cache, sizeof cache) != sizeof cache)
+    diagnosticRecord(DiagnosticType::Stage, DiagnosticOutcome::Error, DiagnosticCode::Storage);
+}
+bool loadDailyTransit(DailyTransit& snapshot) {
+  DailyTransitCache cache{};
+  if (dailyPrefs.getBytesLength("transit") != sizeof cache
+      || dailyPrefs.getBytes("transit", &cache, sizeof cache) != sizeof cache
+      || !validDailyTransitCache(cache, settings, time(nullptr))) return false;
+  snapshot = cache.snapshot;
+  return true;
+}
+void saveDailyTransit(const DailyTransit& snapshot) {
+  DailyTransitCache cache{};
+  cache.version = dailyTransitVersion;
+  strcpy(cache.stopId, settings.stopId); strcpy(cache.platform, settings.platform); strcpy(cache.line, settings.line);
+  cache.snapshot = snapshot;
+  cache.checksum = weatherChecksum(&cache, offsetof(DailyTransitCache, checksum));
+  if (dailyPrefs.putBytes("transit", &cache, sizeof cache) != sizeof cache)
+    diagnosticRecord(DiagnosticType::Stage, DiagnosticOutcome::Error, DiagnosticCode::Storage);
+}
+
+void showPage() {
+  pageShown = false;
+  diagnosticRecord(DiagnosticType::DisplayStart);
+  // GPIO0 is also the display strobe. Never drive it while BOOT is held.
+  if (!weatherWaitForBoot([]() { return millis(); }, []() { return digitalRead(0) != LOW; }, []() { delay(10); })) {
+    diagnosticRecord(DiagnosticType::DisplayEnd, DiagnosticOutcome::Error, DiagnosticCode::Timeout);
+    return;
+  }
+  pinMode(0, OUTPUT);
+  epd_poweron(); epd_clear(); epd_draw_grayscale_image(epd_full_screen(), page); epd_poweroff_all();
+  pinMode(0, INPUT_PULLUP);
+  pageShown = true;
+  diagnosticRecord(DiagnosticType::DisplayEnd, DiagnosticOutcome::Ok);
+}
+
+bool setupReleased = false, setupPressed = false;
+bool dailySetupExit() {
+  if (!connection.ssid[0]) return false;
+  bool pressed = !digitalRead(0) || !digitalRead(BUTTON_1);
+  if (!pressed) {
+    if (setupReleased && setupPressed) return true;
+    setupReleased = true;
+  } else if (setupReleased) setupPressed = true;
+  return false;
+}
+void configureDailyBoard() {
+  setupReleased = setupPressed = false;
+  SetupResult result = runLilyGoSetup(sharedPrefs, "", nullptr, dailySetupExit, false);
+  if (result == SetupResult::Saved || result == SetupResult::Exit) ESP.restart();
+}
+
+void sleepDailyTouch() {
+  if (!Wire.begin(BOARD_SDA, BOARD_SCL)) return;
+  Wire.setTimeOut(30);
+  for (uint8_t address : {0x14, 0x5D}) {
+    Wire.beginTransmission(address); Wire.write(0x81); Wire.write(0x40);
+    if (Wire.endTransmission(false) != 0 || Wire.requestFrom(address, uint8_t(4)) != 4) continue;
+    char id[4]; Wire.readBytes(id, sizeof id);
+    if (memcmp(id, "911", 3) || id[3]) continue;
+    pinMode(TOUCH_INT, OUTPUT_OPEN_DRAIN); digitalWrite(TOUCH_INT, LOW); delay(5);
+    Wire.beginTransmission(address); Wire.write(0x80); Wire.write(0x40); Wire.write(0x05);
+    Wire.endTransmission(); delay(60); pinMode(TOUCH_INT, INPUT);
+    break;
+  }
+  Wire.end();
+}
+
+void sleepDaily(bool retryDisplay = false) {
+  unsigned long start = millis();
+  while ((!digitalRead(0) || !digitalRead(BUTTON_1)) && millis() - start < 500) delay(10);
+  uint64_t pins = (digitalRead(0) ? 1ULL : 0) | (digitalRead(BUTTON_1) ? 1ULL << BUTTON_1 : 0);
+  int64_t now = time(nullptr);
+  if (!(pending.clockValid && pending.target <= now && weatherLocalDay(pending.target) != lastDay))
+    pending = dailySchedule(now, settings.refreshMinute, lastDay);
+  int64_t seconds = pending.clockValid ? pending.target - now : weatherClockRetrySeconds;
+  if (seconds < 1) seconds = 1;
+  wakeTarget = pending.target;
+  bool held = pins != (1ULL | (1ULL << BUTTON_1));
+  weatherEnterSleep(pins, seconds, held || retryDisplay, pending.clockValid,
+    [](uint64_t mask) { return esp_sleep_enable_ext1_wakeup(mask, ESP_EXT1_WAKEUP_ANY_LOW) == ESP_OK; },
+    [](uint64_t sec) { return esp_sleep_enable_timer_wakeup(sec * 1000000ULL) == ESP_OK; },
+    [&](const WeatherWakeRegistration& registration) {
+      wakeKind = !registration.timer ? 0 : retryDisplay ? WakeRefresh : registration.retry ? WakeRelease
+               : pending.clockValid ? WakeScheduled : WakeRecovery;
+      diagnosticRecord(DiagnosticType::Stage, registration.healthy() ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error,
+                       registration.healthy() ? DiagnosticCode::Other : DiagnosticCode::Unavailable);
+    },
+    []() { sleepDailyTouch(); Serial.flush(); esp_deep_sleep_start(); },
+    []() { Serial.flush(); delay(30000); ESP.restart(); });
+}
+
+void setup() {
+  esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
+  // Read the latched wake source before changing either RTC GPIO's mode.
+  uint64_t wakePins = cause == ESP_SLEEP_WAKEUP_EXT1 ? esp_sleep_get_ext1_wakeup_status() : 0;
+  DailyButtonAction action = dailyButtonAction(cause == ESP_SLEEP_WAKEUP_EXT1, wakePins);
+  rtc_gpio_deinit(GPIO_NUM_21); rtc_gpio_deinit(GPIO_NUM_0);
+  Serial.begin(115200);
+  if (cause == ESP_SLEEP_WAKEUP_EXT1) Serial.printf("Daily EXT1 wake mask: 0x%llx\n", (unsigned long long)wakePins);
+  diagnosticBegin(DiagnosticApp::Other, nullptr, "daily-1.1");
+  diagnosticRecord(DiagnosticType::AppStart);
+  pinMode(BUTTON_1, INPUT_PULLUP); pinMode(0, INPUT_PULLUP);
+  setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1); tzset();
+  WiFi.persistent(false);
+  if (!sharedPrefs.begin("dashboard", false) || !dailyPrefs.begin("dailydash", false)) {
+    sleepDaily(); return;
+  }
+  connection = readConnection(sharedPrefs);
+  loadDailySettings();
+  lastDay = dailyPrefs.getLong64("lastDay", -1);
+  int64_t now = time(nullptr);
+  bool timer = cause == ESP_SLEEP_WAKEUP_TIMER;
+  bool scheduled = timer && (wakeKind == WakeScheduled || wakeKind == WakeRelease || wakeKind == WakeRefresh)
+      && dailyScheduledWake(now, wakeTarget, lastDay);
+  if (scheduled) {
+    lastDay = weatherLocalDay(wakeTarget);
+    dailyPrefs.putLong64("lastDay", lastDay);
+  }
+  pending = dailySchedule(now, settings.refreshMinute, lastDay);
+  if (timer && !scheduled && (wakeKind == WakeRelease
+      || (wakeKind == WakeScheduled && weatherClockValid(now) && wakeTarget > now))) {
+    sleepDaily(); return;
+  }
+  if (action == DailyButtonAction::Unknown) { sleepDaily(); return; }
+  bool middleSetup = false;
+  if (action == DailyButtonAction::NextScreen) {
+    // GPIO0 is also the display strobe. Check for a hold before initializing
+    // the panel, and wait for release before opening setup.
+    unsigned long held = millis();
+    while (!digitalRead(0) && millis() - held < 2000) delay(10);
+    if (digitalRead(0)) {
+      screenIndex = dailyNextScreen(screenIndex);
+      sleepDaily(); return;
+    }
+    if (!weatherWaitForBoot([]() { return millis(); }, []() { return digitalRead(0) != LOW; }, []() { delay(10); })) {
+      sleepDaily(); return;
+    }
+    middleSetup = true;
+  }
+  if (!weatherWaitForBoot([]() { return millis(); }, []() { return digitalRead(0) != LOW; }, []() { delay(10); })) {
+    sleepDaily(true); return;
+  }
+  page = (uint8_t*)ps_malloc(W*H/2); strip = (uint8_t*)ps_malloc(W*stripHeight/2);
+  if (!page || !strip) { sleepDaily(); return; }
+  memset(page, 255, W*H/2); epd_init(); pinMode(0, INPUT_PULLUP);
+  // After timeout or failure, restore the dashboard using saved settings
+  // and caches before entering sleep.
+  if (middleSetup || !connection.ssid[0]) configureDailyBoard();
+
+  WeatherSnapshot weather{}, freshWeather{};
+  DailyTransit transit{}, freshTransit{};
+  bool updatedWeather = false, updatedTransit = false;
+  diagnosticRecord(DiagnosticType::WifiStart);
+  if (connection.ssid[0]) {
+    WiFi.mode(WIFI_STA); WiFi.begin(connection.ssid, connection.password);
+    unsigned long start = millis();
+    while (WiFi.status() != WL_CONNECTED && millis() - start < 12000) delay(50);
+    bool connected = WiFi.status() == WL_CONNECTED;
+    diagnosticRecord(DiagnosticType::WifiEnd, connected ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error,
+                     connected ? DiagnosticCode::None : DiagnosticCode::Network);
+    if (connected) {
+      diagnosticFlush(connection.url);
+      diagnosticRecord(DiagnosticType::ClockStart);
+      configTime(0, 0, "pool.ntp.org", "time.google.com");
+      start = millis();
+      while (!weatherClockValid(time(nullptr)) && millis() - start < 10000) delay(50);
+      bool synced = weatherClockValid(time(nullptr));
+      diagnosticRecord(DiagnosticType::ClockEnd, synced ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error,
+                       synced ? DiagnosticCode::None : DiagnosticCode::Timeout);
+      if (synced) {
+        updatedTransit = fetchDailyTransit(settings, freshTransit);
+        updatedWeather = fetchDailyWeather(settings.location, freshWeather);
+        diagnosticRecord(DiagnosticType::Stage, updatedTransit ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error,
+                         updatedTransit ? DiagnosticCode::None : DiagnosticCode::Network);
+        diagnosticRecord(DiagnosticType::Stage, updatedWeather ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error,
+                         updatedWeather ? DiagnosticCode::None : DiagnosticCode::Network);
+      }
+      diagnosticFlush(connection.url);
+    }
+    WiFi.mode(WIFI_OFF);
+  } else diagnosticRecord(DiagnosticType::WifiEnd, DiagnosticOutcome::Error, DiagnosticCode::Unavailable);
+  // Validate caches after clock synchronization, especially on cold startup.
+  bool haveWeather = loadDailyWeather(weather), haveTransit = loadDailyTransit(transit);
+  if (updatedWeather) { saveDailyWeather(freshWeather); weather = freshWeather; haveWeather = true; }
+  if (updatedTransit) { saveDailyTransit(freshTransit); transit = freshTransit; haveTransit = true; }
+  // A clock correction may have crossed midnight during the requests.
+  now = time(nullptr);
+  if (haveTransit && !updatedTransit && weatherClockValid(now)
+      && weatherLocalDay(transit.fetched) != weatherLocalDay(now)) haveTransit = false;
+  int mv = 0;
+  for (int i = 0; i < 16; ++i) mv += analogReadMilliVolts(BATT_PIN);
+  mv /= 8;
+  int battery = mv < 2800 ? -1 : constrain((mv - 3300)/9, 0, 100);
+  memset(page, 255, W*H/2);
+  renderDaily(settings, haveTransit ? &transit : nullptr, updatedTransit ? DailySource::Fresh : DailySource::Saved,
+              haveWeather ? &weather : nullptr, updatedWeather ? DailySource::Fresh : DailySource::Saved,
+              now, battery, screenIndex);
+  showPage();
+  diagnosticRecord(DiagnosticType::AppReady, pageShown ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error,
+                   pageShown ? DiagnosticCode::None : DiagnosticCode::Timeout);
+  sleepDaily(!pageShown);
+}
+
+void loop() { delay(1000); }

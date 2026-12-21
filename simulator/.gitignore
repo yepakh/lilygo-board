@@ -3,3 +3,4 @@ dashboard_render.inc
 *.o
 __pycache__/
 sample.json
+daily-sample.json
