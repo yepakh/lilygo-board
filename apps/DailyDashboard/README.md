@@ -37,6 +37,11 @@ transit requests continue to validate TLS certificates.
 Diagnostics record separate transit and weather durations and the clock source.
 Uploads run in a background task after Wi-Fi connects and never block the data
 requests. Older managers accept the stored Stage records as generic events.
+The clock result marks transit start, and transit completion marks weather
+start. These timestamps are saved together before sleep for the next upload.
+Daily uses the boot event as its start marker and retains `app_ready` for
+startup timing. It omits the redundant `app_start` event to leave room for
+the previous refresh's source timestamps in the bounded queue.
 The serial log reports free internal heap, largest block, heap low-water mark
 and free PSRAM while each TLS connection is alive. Compare these readings with
 the separate request durations on a physical board before considering

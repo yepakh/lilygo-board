@@ -30,20 +30,20 @@ void testDailyMarkersInLegacyQueue() {
   DiagnosticsQueue<MemoryStore> oldQueue(store);
   oldQueue.load();
   assert(oldQueue.begin("0123456789abcdef0123456789abcdef", DiagnosticApp::Other, "1", "daily-1.2"));
-  const DiagnosticDetail details[] = {DiagnosticDetail::TransitStart, DiagnosticDetail::TransitEnd,
-    DiagnosticDetail::WeatherStart, DiagnosticDetail::WeatherEnd, DiagnosticDetail::ClockManagerEnd,
+  const DiagnosticDetail details[] = {DiagnosticDetail::TransitEnd,
+    DiagnosticDetail::WeatherEnd, DiagnosticDetail::ClockManagerEnd,
     DiagnosticDetail::ClockRtc, DiagnosticDetail::ClockNtpEnd};
   for (auto detail : details)
     assert(oldQueue.record(DiagnosticType::Stage, DiagnosticOutcome::Ok, diagnosticDetailCode(detail), 10, 0));
   DiagnosticsQueue<MemoryStore> reboot(store);
   reboot.load();
   DiagnosticEvent batch[DIAGNOSTIC_BATCH];
-  assert(reboot.peek(batch) == 7);
-  for (unsigned i = 0; i < 7; ++i) {
+  assert(reboot.peek(batch) == 5);
+  for (unsigned i = 0; i < 5; ++i) {
     assert(batch[i].type == DiagnosticType::Stage && batch[i].code == diagnosticDetailCode(details[i]));
     assert(!strcmp(batch[i].appVersion, "daily-1.2"));
   }
-  assert(reboot.ack(batch[6]));
+  assert(reboot.ack(batch[4]));
 }
 
 // Model NVS keys and interruption at either the event or header write.

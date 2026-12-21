@@ -136,7 +136,9 @@ def display_event(event):
         ('error', 'timeout'): ('clock_ntp_end', 'timeout'),
     }
     decoded = markers.get((event['outcome'], event['code']))
-    return {**event, 'type': decoded[0], 'code': decoded[1]} if decoded else event
+    if not decoded:
+        return event
+    return {**event, 'type': decoded[0], 'code': decoded[1]}
 
 
 def summary(rows):
@@ -155,6 +157,13 @@ def summary(rows):
     for event in rows:
         kind, elapsed = event['type'], event['elapsed_ms']
         key = (event['session'], event['app'])
+        # Daily's clock result shares the transit start, and transit completion
+        # shares the weather start. All timestamps remain milliseconds since boot.
+        daily = event['app'] == 'other' and event['app_version'] == 'daily-1.2'
+        if daily and event['outcome'] == 'ok' and kind in ('clock_manager_end', 'clock_rtc', 'clock_ntp_end'):
+            starts[key + ('transit_start',)] = elapsed
+        if daily and kind == 'transit_end':
+            starts[key + ('weather_start',)] = elapsed
         if kind == 'app_ready' and event['outcome'] == 'ok':
             durations['startup_ms'].append(elapsed)
         if kind in ('download_start', 'verify_start', 'trial_start', 'transit_start', 'weather_start'):

@@ -8,6 +8,10 @@ enum class DailyTimeStatus { Ok, Http, Invalid, Network, Timeout };
 struct DailyTimeReply { DailyTimeStatus status; int64_t seconds; };
 enum class DailyClockSource { Manager, Rtc, Ntp, Unavailable };
 enum class DailyClockStep { Manager, Rtc, Ntp };
+constexpr char dailyTimezone[] = "CET-1CEST,M3.5.0,M10.5.0/3";
+template<class Configure> void dailyStartNtp(Configure configure) {
+  configure(dailyTimezone, "pool.ntp.org", "time.google.com");
+}
 
 inline bool dailyDeadlineRemaining(uint32_t start, uint32_t now, uint32_t timeout) {
   return uint32_t(now - start) < timeout;

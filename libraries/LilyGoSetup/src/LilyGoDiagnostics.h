@@ -78,8 +78,11 @@ inline void diagnosticRecord(DiagnosticType type, DiagnosticOutcome outcome = Di
   diagnosticQueue().record(type, outcome, code, millis(), diagnosticWall());
   xSemaphoreGive(mutex);
 }
-inline void diagnosticRecordDetail(DiagnosticDetail detail, DiagnosticOutcome outcome = DiagnosticOutcome::None) {
-  diagnosticRecord(DiagnosticType::Stage, outcome, diagnosticDetailCode(detail));
+inline void diagnosticRecordDetailAt(DiagnosticDetail detail, DiagnosticOutcome outcome, uint32_t elapsed, uint32_t wall) {
+  auto mutex = diagnosticMutex();
+  if (!mutex || xSemaphoreTake(mutex, portMAX_DELAY) != pdTRUE) return;
+  diagnosticQueue().record(DiagnosticType::Stage, outcome, diagnosticDetailCode(detail), elapsed, wall);
+  xSemaphoreGive(mutex);
 }
 inline void diagnosticBegin(DiagnosticApp app, const char* base = nullptr, const char* version = nullptr) {
   if (diagnosticMutex()) return;

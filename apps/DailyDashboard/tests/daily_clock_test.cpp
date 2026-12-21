@@ -4,6 +4,22 @@
 #include "../daily_clock.h"
 
 int main() {
+  assert(!strcmp(dailyTimezone, "CET-1CEST,M3.5.0,M10.5.0/3"));
+  for (int path = 0; path < 3; ++path) {
+    const char* zone = dailyTimezone;
+    int configured = 0;
+    auto source = dailySyncClock(path == 1 ? 1767225500 : 0,
+      [&]() -> DailyTimeReply { return {path == 0 ? DailyTimeStatus::Ok : DailyTimeStatus::Http, 1767225600}; },
+      [](int64_t) { return true; },
+      [&](bool wait) {
+        assert(wait == (path == 2));
+        dailyStartNtp([&](const char* tz, const char*, const char*) { zone = tz; ++configured; });
+        return true;
+      }, [](DailyClockStep, DailyTimeStatus) {});
+    assert(!strcmp(zone, dailyTimezone));
+    assert(configured == (path != 0));
+    assert(source == (path == 0 ? DailyClockSource::Manager : path == 1 ? DailyClockSource::Rtc : DailyClockSource::Ntp));
+  }
   assert(dailyDeadlineRemaining(100, 399, 300));
   assert(!dailyDeadlineRemaining(100, 400, 300));
   assert(dailyDeadlineRemaining(UINT32_MAX - 100, 50, 300));

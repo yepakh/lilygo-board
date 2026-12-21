@@ -169,6 +169,23 @@ class DiagnosticsTests(unittest.TestCase):
         old = event(app='other', app_version='daily-1.1', type='stage', outcome='ok', code='network')
         self.assertEqual(diagnostics.display_event(old), old)
 
+    def test_daily_shared_boundaries_measure_each_source(self):
+        rows = [event(i, app='other', app_version='daily-1.2', type='stage',
+                      elapsed_ms=elapsed, outcome=outcome, code=code)
+                for i, (elapsed, outcome, code) in enumerate([
+                    (100, 'ok', 'storage'), (200, 'error', 'network'), (450, 'ok', 'http')])]
+        self.ingest('AABBCCDDEEFF', rows)
+        result = diagnostics.timeline(self.db, 'AABBCCDDEEFF')['summary']
+        self.assertEqual(result['clock_sources']['rtc'], 1)
+        self.assertEqual(result['transit_ms'], {'count': 1, 'average': 100})
+        self.assertEqual(result['weather_ms'], {'count': 1, 'average': 250})
+        failed = event(0, session='b' * 32, app='other', app_version='daily-1.2',
+                       type='stage', elapsed_ms=600, outcome='error', code='timeout')
+        self.ingest('AABBCCDDEEFF', [failed])
+        result = diagnostics.timeline(self.db, 'AABBCCDDEEFF')['summary']
+        self.assertEqual(result['clock_sources']['unavailable'], 1)
+        self.assertEqual(result['transit_ms']['count'], 1)
+
 
 if __name__ == '__main__':
     unittest.main()

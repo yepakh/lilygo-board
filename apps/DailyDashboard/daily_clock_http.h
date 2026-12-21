@@ -9,12 +9,10 @@
 #include <errno.h>
 #include <stdlib.h>
 #include "daily_clock.h"
-#include "daily_time_response.h"
+#include "daily_time_exchange.h"
 
 // The manager is the configured trusted-LAN HTTP origin. All network stages
 // share one deadline, including DNS and a slow or incomplete HTTP response.
-constexpr uint32_t dailyManagerTimeTimeoutMs = 900;
-constexpr uint32_t dailyRtcRefreshTimeoutMs = 300;
 struct DailyDnsState {
   portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
   bool pending = false;
@@ -67,6 +65,26 @@ inline bool dailyResolveManager(const char* host, uint32_t start, uint32_t timeo
   return false;
 }
 
+struct DailyTimeTransport {
+  IPAddress address;
+  WiFiClient client;
+  uint32_t now() { return millis(); }
+  bool resolve(const char* host, uint32_t start, uint32_t timeout) {
+    return dailyResolveManager(host, start, timeout, address);
+  }
+  bool connect(uint16_t port, uint32_t remaining) { return client.connect(address, port, remaining); }
+  int write(const char* data, size_t size) {
+    int n = send(client.fd(), data, size, MSG_DONTWAIT);
+    return n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) ? 0 : n;
+  }
+  int read(char& value) {
+    int n = recv(client.fd(), &value, 1, MSG_DONTWAIT);
+    return n < 0 ? (errno == EAGAIN || errno == EWOULDBLOCK ? -1 : -2) : n;
+  }
+  void pause() { delay(1); }
+  void close() { client.stop(); }
+};
+
 inline DailyTimeReply requestDailyTime(const char* origin, bool validRtc) {
   if (!validServiceUrl(origin)) return {DailyTimeStatus::Invalid, 0};
   char host[161];
@@ -77,49 +95,6 @@ inline DailyTimeReply requestDailyTime(const char* origin, bool validRtc) {
   if (!hostLength || hostLength >= sizeof host) return {DailyTimeStatus::Invalid, 0};
   memcpy(host, first, hostLength); host[hostLength] = 0;
   uint16_t port = *end == ':' ? uint16_t(strtoul(end + 1, nullptr, 10)) : 80;
-  uint32_t start = millis();
-  uint32_t timeout = validRtc ? dailyRtcRefreshTimeoutMs : dailyManagerTimeTimeoutMs;
-  IPAddress address;
-  if (!dailyResolveManager(host, start, timeout, address))
-    return {dailyTimeRemaining(start, timeout) ? DailyTimeStatus::Network : DailyTimeStatus::Timeout, 0};
-  uint32_t elapsed = uint32_t(millis() - start);
-  if (elapsed >= timeout) return {DailyTimeStatus::Timeout, 0};
-  WiFiClient client;
-  if (!client.connect(address, port, timeout - elapsed))
-    return {dailyTimeRemaining(start, timeout) ? DailyTimeStatus::Network : DailyTimeStatus::Timeout, 0};
-  char request[256];
-  int size = snprintf(request, sizeof request,
-      "GET /api/time HTTP/1.1\r\nHost: %s:%u\r\nConnection: close\r\nAccept: application/json\r\n\r\n", host, unsigned(port));
-  if (size <= 0 || size_t(size) >= sizeof request) { client.stop(); return {DailyTimeStatus::Invalid, 0}; }
-  size_t sent = 0;
-  while (sent < size_t(size) && dailyTimeRemaining(start, timeout)) {
-    int n = send(client.fd(), request + sent, size_t(size) - sent, MSG_DONTWAIT);
-    if (n > 0) sent += size_t(n);
-    else if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) break;
-    else delay(1);
-  }
-  if (sent != size_t(size)) {
-    client.stop();
-    return {dailyTimeRemaining(start, timeout) ? DailyTimeStatus::Network : DailyTimeStatus::Timeout, 0};
-  }
-  DailyTimeResponse response(millis());
-  DailyTimeStatus status = DailyTimeStatus::Network;
-  while (dailyTimeRemaining(start, timeout)) {
-    char c;
-    int n = recv(client.fd(), &c, 1, MSG_DONTWAIT);
-    if (n == 0) break;
-    if (n < 0) {
-      if (errno != EAGAIN && errno != EWOULDBLOCK) break;
-      delay(1); continue;
-    }
-    DailyTimeResponseState state = response.feed(c, millis());
-    if (state == DailyTimeResponseState::Complete) {
-      client.stop(); return {DailyTimeStatus::Ok, response.seconds};
-    }
-    if (state == DailyTimeResponseState::Http) { status = DailyTimeStatus::Http; break; }
-    if (state == DailyTimeResponseState::Invalid) { status = DailyTimeStatus::Invalid; break; }
-  }
-  if (!dailyTimeRemaining(start, timeout)) status = DailyTimeStatus::Timeout;
-  client.stop();
-  return {status, 0};
+  DailyTimeTransport transport;
+  return dailyExchangeTime(transport, host, port, validRtc);
 }

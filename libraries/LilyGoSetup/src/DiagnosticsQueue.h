@@ -21,12 +21,10 @@ enum class DiagnosticWake : uint8_t { None, Button, Timer, Other };
 
 // daily-1.2 stores detail in existing Stage records so an older updater can
 // safely read the same NVS queue. The manager decodes these markers by app version.
-enum class DiagnosticDetail { TransitStart, TransitEnd, WeatherStart, WeatherEnd, ClockManagerEnd, ClockRtc, ClockNtpEnd };
+enum class DiagnosticDetail { TransitEnd, WeatherEnd, ClockManagerEnd, ClockRtc, ClockNtpEnd };
 inline DiagnosticCode diagnosticDetailCode(DiagnosticDetail detail) {
   switch (detail) {
-    case DiagnosticDetail::TransitStart: return DiagnosticCode::None;
     case DiagnosticDetail::TransitEnd: return DiagnosticCode::Network;
-    case DiagnosticDetail::WeatherStart: return DiagnosticCode::Other;
     case DiagnosticDetail::WeatherEnd: return DiagnosticCode::Http;
     case DiagnosticDetail::ClockManagerEnd: return DiagnosticCode::Invalid;
     case DiagnosticDetail::ClockRtc: return DiagnosticCode::Storage;
