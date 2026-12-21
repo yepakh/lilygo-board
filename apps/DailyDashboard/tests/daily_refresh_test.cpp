@@ -31,10 +31,10 @@ int main() {
     std::vector<uint32_t> times;
     auto result = dailyRefreshSources([&]() { return clock++; }, []() { return false; },
       []() { return true; }, ThreadRunner{false},
-      [&](DailyRefreshStep, bool, uint32_t time) { times.push_back(time); });
+      [&](DailyRefreshStep, bool, uint32_t time, bool parallel) { assert(!parallel); times.push_back(time); });
     assert(!result.transit && result.weather);
     assert(times.size() == 4 && times[0] == UINT32_MAX - 1 && times[1] == UINT32_MAX
-           && times[2] == 0 && times[3] == 1);
+           && times[2] == UINT32_MAX && times[3] == 1);
   }
   for (int mask = 0; mask < 4; ++mask) {
     for (bool parallel : {false, true}) {
@@ -56,10 +56,12 @@ int main() {
       auto result = dailyRefreshSources(
         [&]() { return clock.fetch_add(1); },
         [&]() { return fetch(1); }, [&]() { return fetch(2); }, ThreadRunner{parallel},
-        [&](DailyRefreshStep step, bool, uint32_t elapsed) { events.emplace_back(step, elapsed); });
+        [&](DailyRefreshStep step, bool, uint32_t elapsed, bool ranParallel) {
+          assert(ranParallel == parallel); events.emplace_back(step, elapsed);
+        });
       assert(calls == 2 && result.transit == bool(mask & 1) && result.weather == bool(mask & 2));
       assert(events.size() == 4);
-      for (size_t i = 1; i < events.size(); ++i) assert(events[i - 1].second < events[i].second);
+      for (size_t i = 1; i < events.size(); ++i) assert(events[i - 1].second <= events[i].second);
       assert(events[0].first == DailyRefreshStep::TransitStart ||
              events[0].first == DailyRefreshStep::WeatherStart);
       int transit = 7, weather = 8, freshTransit = 0, freshWeather = 9, saves = 0;

@@ -20,9 +20,15 @@ DailyRefreshResult dailyRefreshSources(Clock now, Transit transit, Weather weath
   uint32_t origin = now();
   auto fetchTransit = [&]() { t.start = now(); t.ok = transit(); t.end = now(); };
   auto fetchWeather = [&]() { w.start = now(); w.ok = weather(); w.end = now(); };
-  if (!run(fetchTransit, fetchWeather)) {
+  bool parallel = run(fetchTransit, fetchWeather);
+  if (!parallel) {
     fetchTransit();
     fetchWeather();
+    // The transit end is the sequential weather dispatch boundary.
+    w.start = t.end;
+  } else {
+    // Both requests share the dispatch boundary, including task scheduling.
+    t.start = w.start = origin;
   }
   struct Mark { DailyRefreshStep step; uint32_t time; bool ok; };
   Mark marks[] = {
@@ -38,7 +44,7 @@ DailyRefreshResult dailyRefreshSources(Clock now, Transit transit, Weather weath
     }
     marks[j] = mark;
   }
-  for (const auto& mark : marks) report(mark.step, mark.ok, mark.time);
+  for (const auto& mark : marks) report(mark.step, mark.ok, mark.time, parallel);
   return {t.ok, w.ok};
 }
 

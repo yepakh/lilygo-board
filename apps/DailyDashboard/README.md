@@ -37,14 +37,18 @@ transit requests continue to validate TLS certificates.
 Diagnostics record separate transit and weather durations and the clock source.
 Uploads run in a background task after Wi-Fi connects and never block the data
 requests. Older managers accept the stored Stage records as generic events.
-Each source records its own start and end. The timestamps are saved together
-before sleep for the next upload. The updated manager decodes daily-1.3 markers
+Three markers are saved together before sleep for the next upload. In parallel
+mode both durations begin at dispatch, including task admission and scheduling.
+In sequential mode transit completion marks weather dispatch. Each source
+records its own completion. The updated manager decodes daily-1.3 markers
 and continues to decode daily-1.2 records.
 Daily uses the boot event as its start marker and retains `app_ready` for
-startup timing. Clock and display start/end pairs remain in the queue.
-The clock source is encoded in the daily-1.3 `clock_end` code. Successful
-wake registration is omitted to leave room for the four source timestamps.
-Wake registration failures are still recorded.
+startup timing. Clock and display start/end pairs are recorded normally.
+The first source marker encodes clock source and fetch mode. The legacy
+12-record FIFO can evict clock and display pairs after an intervening updater
+and boot. The final three source markers survive that sequence, matching the
+daily-1.2 retention behavior. Successful wake registration is omitted to leave
+room for the source trace. Wake registration failures are still recorded.
 
 Transit runs in a bounded 12 KiB FreeRTOS task while weather runs on the
 Arduino task. The caller waits for both before using their results or disabling

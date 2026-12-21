@@ -25,6 +25,9 @@ DailySchedule pending{false, 0, weatherClockRetrySeconds};
 bool pageShown = false;
 DailyDetailBuffer dailyDetails;
 
+void captureDailyDetail(DiagnosticDetail detail, DiagnosticOutcome outcome) {
+  dailyDetails.add(detail, outcome, millis(), diagnosticWall());
+}
 void captureDailyDetailAt(DiagnosticDetail detail, DiagnosticOutcome outcome, uint32_t elapsed) {
   uint32_t wall = diagnosticWall();
   uint32_t age = uint32_t(millis() - elapsed) / 1000;
@@ -54,7 +57,7 @@ DailyClockSource syncDailyClock() {
     [](DailyClockStep, DailyTimeStatus) {});
   bool synced = source != DailyClockSource::Unavailable;
   diagnosticRecord(DiagnosticType::ClockEnd, synced ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error,
-                   dailyClockCode(source));
+                   synced ? DiagnosticCode::None : DiagnosticCode::Timeout);
   return source;
 }
 
@@ -264,19 +267,21 @@ void setup() {
     if (connected) {
       diagnosticFlush(connection.url);
       DailyClockSource source = syncDailyClock();
+      if (source == DailyClockSource::Unavailable)
+        captureDailyDetail(DiagnosticDetail::ClockNtpEnd, DiagnosticOutcome::Error);
       if (source != DailyClockSource::Unavailable) {
         auto result = dailyRefreshSources(
           []() { return millis(); },
           [&]() { return fetchDailyTransit(settings, freshTransit); },
           [&]() { return fetchDailyWeather(settings.location, freshWeather); },
           DailyParallelRunner{},
-          [](DailyRefreshStep step, bool ok, uint32_t elapsed) {
-            DiagnosticDetail detail = step == DailyRefreshStep::TransitStart ? DiagnosticDetail::TransitStart
-                : step == DailyRefreshStep::TransitEnd ? DiagnosticDetail::TransitEnd
-                : step == DailyRefreshStep::WeatherStart ? DiagnosticDetail::WeatherStart : DiagnosticDetail::WeatherEnd;
-            bool start = step == DailyRefreshStep::TransitStart || step == DailyRefreshStep::WeatherStart;
-            captureDailyDetailAt(detail, start ? DiagnosticOutcome::None :
-                                 ok ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error, elapsed);
+          [source](DailyRefreshStep step, bool ok, uint32_t elapsed, bool parallel) {
+            if (step != DailyRefreshStep::WeatherStart) {
+              DiagnosticDetail detail = step == DailyRefreshStep::TransitStart ? dailySourceStartDetail(source, parallel)
+                  : step == DailyRefreshStep::TransitEnd ? DiagnosticDetail::TransitEnd : DiagnosticDetail::WeatherEnd;
+              captureDailyDetailAt(detail, step == DailyRefreshStep::TransitStart ? DiagnosticOutcome::None :
+                                   ok ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error, elapsed);
+            }
           });
         Serial.printf("Daily Arduino task stack high-water=%u\n", unsigned(uxTaskGetStackHighWaterMark(nullptr)));
         updatedTransit = result.transit; updatedWeather = result.weather;
