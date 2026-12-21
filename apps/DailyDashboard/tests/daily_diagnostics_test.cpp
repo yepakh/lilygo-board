@@ -77,6 +77,49 @@ static void verifyTrace(const decltype(Preferences::values)& saved, bool oldUpda
   }
   assert(clock && transit && weather);
 }
+
+static void verifyParallelTrace() {
+  Preferences::values.clear();
+  Store store; Queue queue(store); queue.load();
+  assert(queue.begin("0123456789abcdef0123456789abcdef", DiagnosticApp::Other, nullptr, "daily-1.3"));
+  record(queue, DiagnosticType::Boot, 0);
+  record(queue, DiagnosticType::WifiStart, 2); record(queue, DiagnosticType::WifiEnd, 3, DiagnosticOutcome::Ok);
+  record(queue, DiagnosticType::ClockStart, 4);
+  record(queue, DiagnosticType::ClockEnd, 99, DiagnosticOutcome::Ok, dailyClockCode(DailyClockSource::Rtc));
+  record(queue, DiagnosticType::DisplayStart, 460); record(queue, DiagnosticType::DisplayEnd, 500, DiagnosticOutcome::Ok);
+  record(queue, DiagnosticType::AppReady, 501, DiagnosticOutcome::Ok);
+  DailyDetailBuffer details;
+  details.add(DiagnosticDetail::TransitStart, DiagnosticOutcome::None, 100, 0);
+  details.add(DiagnosticDetail::WeatherStart, DiagnosticOutcome::None, 110, 0);
+  details.add(DiagnosticDetail::WeatherEnd, DiagnosticOutcome::Ok, 180, 0);
+  details.add(DiagnosticDetail::TransitEnd, DiagnosticOutcome::Error, 450, 0);
+  details.flush([&](DiagnosticDetail detail, DiagnosticOutcome outcome, uint32_t elapsed, uint32_t wall) {
+    assert(queue.record(DiagnosticType::Stage, outcome, diagnosticDetailCode(detail), elapsed, wall));
+  });
+  DiagnosticState state{}; newest(store, state);
+  assert(state.count == DIAGNOSTIC_CAPACITY && state.lost == 0);
+  // The next boot's Wi-Fi records must leave both timing pairs and source markers intact.
+  Queue next(store); next.load();
+  assert(next.begin("11111111111111111111111111111111", DiagnosticApp::Other, nullptr, "daily-1.3"));
+  record(next, DiagnosticType::Boot, 0);
+  record(next, DiagnosticType::WifiStart, 2); record(next, DiagnosticType::WifiEnd, 3, DiagnosticOutcome::Ok);
+  newest(store, state);
+  bool clockStart = false, clockEnd = false, displayStart = false, displayEnd = false;
+  unsigned markers = 0;
+  for (size_t i = 0; i < state.count; ++i) {
+    const auto& e = state.events[i];
+    if (strcmp(e.session, "0123456789abcdef0123456789abcdef")) continue;
+    clockStart |= e.type == DiagnosticType::ClockStart && e.elapsed == 4;
+    clockEnd |= e.type == DiagnosticType::ClockEnd && e.elapsed == 99 && e.code == DiagnosticCode::Storage;
+    displayStart |= e.type == DiagnosticType::DisplayStart && e.elapsed == 460;
+    displayEnd |= e.type == DiagnosticType::DisplayEnd && e.elapsed == 500;
+    markers += e.type == DiagnosticType::Stage;
+  }
+  assert(clockStart && clockEnd && displayStart && displayEnd && markers == 4);
+  assert(dailyClockCode(DailyClockSource::Manager) == DiagnosticCode::Invalid);
+  assert(dailyClockCode(DailyClockSource::Ntp) == DiagnosticCode::Timeout);
+  assert(dailyClockCode(DailyClockSource::Unavailable) == DiagnosticCode::Timeout);
+}
 int main() {
   Store store; Queue queue(store); queue.load();
   assert(queue.begin("0123456789abcdef0123456789abcdef", DiagnosticApp::Other, nullptr, "daily-1.2"));
@@ -97,4 +140,5 @@ int main() {
   const auto saved = Preferences::values;
   verifyTrace(saved, false);
   verifyTrace(saved, true);
+  verifyParallelTrace();
 }

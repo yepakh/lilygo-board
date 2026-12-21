@@ -120,7 +120,15 @@ def clear(db, board):
 def display_event(event):
     # Daily uses legacy Stage records in NVS and on the wire so an older
     # updater can safely send them after a reset. Decode only that app version.
-    if event['app'] != 'other' or event['app_version'] not in ('daily-1.2', 'daily-1.3') or event['type'] != 'stage':
+    if event['app'] != 'other' or event['app_version'] not in ('daily-1.2', 'daily-1.3'):
+        return event
+    if event['app_version'] == 'daily-1.3' and event['type'] == 'clock_end':
+        source = {('ok', 'invalid'): 'manager', ('ok', 'storage'): 'rtc',
+                  ('ok', 'timeout'): 'ntp', ('error', 'timeout'): 'unavailable'}.get(
+                      (event['outcome'], event['code']))
+        if source:
+            return {**event, 'code': 'none' if event['outcome'] == 'ok' else 'timeout', 'clock_source': source}
+    if event['type'] != 'stage':
         return event
     markers = {
         ('none', 'none'): ('transit_start', 'none'),
@@ -175,6 +183,10 @@ def summary(rows):
                 durations[metric].append(elapsed - start)
         if kind in ('wifi_end', 'clock_end') and event['outcome'] in ('ok', 'error'):
             counts[kind.split('_')[0] + ('_success' if event['outcome'] == 'ok' else '_failure')] += 1
+        # Daily 1.3 carries the clock source on the native clock_end event,
+        # preserving its start/end pair within the board's bounded queue.
+        if kind == 'clock_end' and event.get('clock_source'):
+            sources[event['clock_source']] += 1
         if kind == 'clock_manager_end' and event['outcome'] == 'ok':
             sources['manager'] += 1
         elif kind == 'clock_rtc' and event['outcome'] == 'ok':

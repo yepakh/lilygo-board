@@ -41,9 +41,10 @@ Each source records its own start and end. The timestamps are saved together
 before sleep for the next upload. The updated manager decodes daily-1.3 markers
 and continues to decode daily-1.2 records.
 Daily uses the boot event as its start marker and retains `app_ready` for
-startup timing. It omits the redundant `app_start` event to leave room for
-the source timestamps in the bounded queue. Clock and display start events are
-also omitted to retain the complete source trace.
+startup timing. Clock and display start/end pairs remain in the queue.
+The clock source is encoded in the daily-1.3 `clock_end` code. Successful
+wake registration is omitted to leave room for the four source timestamps.
+Wake registration failures are still recorded.
 
 Transit runs in a bounded 12 KiB FreeRTOS task while weather runs on the
 Arduino task. The caller waits for both before using their results or disabling

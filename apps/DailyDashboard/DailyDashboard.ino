@@ -25,9 +25,6 @@ DailySchedule pending{false, 0, weatherClockRetrySeconds};
 bool pageShown = false;
 DailyDetailBuffer dailyDetails;
 
-void captureDailyDetail(DiagnosticDetail detail, DiagnosticOutcome outcome = DiagnosticOutcome::None) {
-  dailyDetails.add(detail, outcome, millis(), diagnosticWall());
-}
 void captureDailyDetailAt(DiagnosticDetail detail, DiagnosticOutcome outcome, uint32_t elapsed) {
   uint32_t wall = diagnosticWall();
   uint32_t age = uint32_t(millis() - elapsed) / 1000;
@@ -35,6 +32,7 @@ void captureDailyDetailAt(DiagnosticDetail detail, DiagnosticOutcome outcome, ui
 }
 
 DailyClockSource syncDailyClock() {
+  diagnosticRecord(DiagnosticType::ClockStart);
   int64_t initial = time(nullptr);
   DailyClockSource source = dailySyncClock(initial,
     [initial]() { return requestDailyTime(connection.url, weatherClockValid(initial)); },
@@ -56,7 +54,7 @@ DailyClockSource syncDailyClock() {
     [](DailyClockStep, DailyTimeStatus) {});
   bool synced = source != DailyClockSource::Unavailable;
   diagnosticRecord(DiagnosticType::ClockEnd, synced ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error,
-                   synced ? DiagnosticCode::None : DiagnosticCode::Timeout);
+                   dailyClockCode(source));
   return source;
 }
 
@@ -122,6 +120,7 @@ void saveDailyTransit(const DailyTransit& snapshot) {
 
 void showPage() {
   pageShown = false;
+  diagnosticRecord(DiagnosticType::DisplayStart);
   // GPIO0 is also the display strobe. Never drive it while BOOT is held.
   if (!weatherWaitForBoot([]() { return millis(); }, []() { return digitalRead(0) != LOW; }, []() { delay(10); })) {
     diagnosticRecord(DiagnosticType::DisplayEnd, DiagnosticOutcome::Error, DiagnosticCode::Timeout);
@@ -183,8 +182,8 @@ void sleepDaily(bool retryDisplay = false) {
     [&](const WeatherWakeRegistration& registration) {
       wakeKind = !registration.timer ? 0 : retryDisplay ? WakeRefresh : registration.retry ? WakeRelease
                : pending.clockValid ? WakeScheduled : WakeRecovery;
-      diagnosticRecord(DiagnosticType::Stage, registration.healthy() ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error,
-                       registration.healthy() ? DiagnosticCode::Other : DiagnosticCode::Unavailable);
+      if (!registration.healthy())
+        diagnosticRecord(DiagnosticType::Stage, DiagnosticOutcome::Error, DiagnosticCode::Unavailable);
       dailyDetails.flush([](DiagnosticDetail detail, DiagnosticOutcome outcome, uint32_t elapsed, uint32_t wall) {
         diagnosticRecordDetailAt(detail, outcome, elapsed, wall);
       });
@@ -202,7 +201,7 @@ void setup() {
   Serial.begin(115200);
   if (cause == ESP_SLEEP_WAKEUP_EXT1) Serial.printf("Daily EXT1 wake mask: 0x%llx\n", (unsigned long long)wakePins);
   diagnosticBegin(DiagnosticApp::Other, nullptr, "daily-1.3");
-  // Keep the five clock and source markers through the next boot.
+  // Keep both timing pairs and the four source markers through the next boot.
   pinMode(BUTTON_1, INPUT_PULLUP); pinMode(0, INPUT_PULLUP);
   setenv("TZ", dailyTimezone, 1); tzset();
   WiFi.persistent(false);
@@ -265,9 +264,6 @@ void setup() {
     if (connected) {
       diagnosticFlush(connection.url);
       DailyClockSource source = syncDailyClock();
-      DiagnosticDetail clockDetail = source == DailyClockSource::Manager ? DiagnosticDetail::ClockManagerEnd
-          : source == DailyClockSource::Rtc ? DiagnosticDetail::ClockRtc : DiagnosticDetail::ClockNtpEnd;
-      captureDailyDetail(clockDetail, source == DailyClockSource::Unavailable ? DiagnosticOutcome::Error : DiagnosticOutcome::Ok);
       if (source != DailyClockSource::Unavailable) {
         auto result = dailyRefreshSources(
           []() { return millis(); },

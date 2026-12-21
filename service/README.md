@@ -43,12 +43,17 @@ Transit and weather durations use separate start and end events from the same
 session and application. Clock source events distinguish manager, RTC and NTP
 success, and NTP failure. An RTC or NTP result indicates the manager could not
 provide time. Older events remain valid and missing pairs have no duration.
-Daily 1.2 and 1.3 store these as Stage events with reserved outcome and code pairs.
+Daily 1.2 stores these as Stage events with reserved outcome and code pairs.
+Daily 1.3 uses Stage events for the four source boundaries and stores the
+clock source in the native `clock_end` event's outcome and code.
 The manager decodes them only for the `other` app with those versions.
 This keeps the NVS record format and enum values compatible with older updaters.
 The marker pairs are defined in `DiagnosticsQueue.h` and `diagnostics.py`.
 In 1.2 the clock result marks transit start and transit completion marks weather
 start. In 1.3 each source has an explicit start and end, allowing overlap.
+For 1.3, `clock_end` codes `invalid`, `storage` and `timeout` identify
+successful manager, RTC and NTP results respectively. An error with
+`timeout` indicates an unavailable clock.
 The timestamps are appended together before sleep to preserve the trace
 through a failed upload and the next boot.
 

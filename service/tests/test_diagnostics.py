@@ -188,10 +188,12 @@ class DiagnosticsTests(unittest.TestCase):
 
     def test_daily_parallel_boundaries_measure_each_source(self):
         markers = [
-            (100, 'ok', 'storage'), (110, 'none', 'none'), (120, 'none', 'other'),
+            (110, 'none', 'none'), (120, 'none', 'other'),
             (180, 'ok', 'http'), (350, 'error', 'network'),
         ]
-        rows = [event(i, app='other', app_version='daily-1.3', type='stage',
+        rows = [event(0, app='other', app_version='daily-1.3', type='clock_end',
+                      elapsed_ms=100, outcome='ok', code='storage')]
+        rows += [event(i + 1, app='other', app_version='daily-1.3', type='stage',
                       elapsed_ms=elapsed, outcome=outcome, code=code)
                 for i, (elapsed, outcome, code) in enumerate(markers)]
         self.ingest('AABBCCDDEEFF', rows)
@@ -199,6 +201,25 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertEqual(result['clock_sources']['rtc'], 1)
         self.assertEqual(result['transit_ms'], {'count': 1, 'average': 240})
         self.assertEqual(result['weather_ms'], {'count': 1, 'average': 60})
+
+    def test_daily_parallel_clock_and_display_pairs_remain_native(self):
+        for code, outcome, source in [('invalid', 'ok', 'manager'), ('storage', 'ok', 'rtc'),
+                                      ('timeout', 'ok', 'ntp'), ('timeout', 'error', 'unavailable')]:
+            with self.subTest(source=source):
+                rows = [event(i, app='other', app_version='daily-1.3', type=kind,
+                              elapsed_ms=elapsed, outcome=result, code=detail)
+                        for i, (kind, elapsed, result, detail) in enumerate([
+                            ('clock_start', 10, 'none', 'none'), ('clock_end', 40, outcome, code),
+                            ('display_start', 100, 'none', 'none'), ('display_end', 200, 'ok', 'none'),
+                        ])]
+                result = diagnostics.summary(rows)
+                self.assertEqual(result['clock_sources'][source], 1)
+                self.assertEqual(result['clock_success' if outcome == 'ok' else 'clock_failure'], 1)
+                self.assertEqual([diagnostics.display_event(row)['type'] for row in rows],
+                                 ['clock_start', 'clock_end', 'display_start', 'display_end'])
+                decoded = diagnostics.display_event(rows[1])
+                self.assertEqual(decoded['clock_source'], source)
+                self.assertEqual(decoded['code'], 'none' if outcome == 'ok' else 'timeout')
 
 
 if __name__ == '__main__':
