@@ -2,10 +2,14 @@
 #include <Wire.h>
 #include <Preferences.h>
 #include <driver/rtc_io.h>
+#include <sys/time.h>
 #include <LilyGoSetup.h>
 #include <LilyGoDiagnostics.h>
 #include "daily_render.h"
 #include "daily_fetch.h"
+#include "daily_clock_http.h"
+#include "daily_refresh.h"
+#include "daily_diagnostics.h"
 #include "daily_buttons.h"
 
 Preferences sharedPrefs, dailyPrefs;
@@ -18,6 +22,38 @@ enum { WakeScheduled = 1, WakeRecovery, WakeRelease, WakeRefresh };
 int64_t lastDay = -1;
 DailySchedule pending{false, 0, weatherClockRetrySeconds};
 bool pageShown = false;
+DailyDetailBuffer dailyDetails;
+
+void captureDailyDetail(DiagnosticDetail detail, DiagnosticOutcome outcome = DiagnosticOutcome::None) {
+  dailyDetails.add(detail, outcome, millis(), diagnosticWall());
+}
+
+DailyClockSource syncDailyClock() {
+  diagnosticRecord(DiagnosticType::ClockStart);
+  int64_t initial = time(nullptr);
+  DailyClockSource source = dailySyncClock(initial,
+    [initial]() { return requestDailyTime(connection.url, weatherClockValid(initial)); },
+    [](int64_t seconds) {
+      // Some ESP32 toolchains use a signed 32-bit time_t.
+      time_t value = static_cast<time_t>(seconds);
+      if (static_cast<int64_t>(value) != seconds) return false;
+      timeval tv{value, 0};
+      return settimeofday(&tv, nullptr) == 0;
+    },
+    [](bool wait) {
+      dailyStartNtp([](const char* timezone, const char* first, const char* second) {
+        configTzTime(timezone, first, second);
+      });
+      uint32_t start = millis();
+      while (wait && !weatherClockValid(time(nullptr)) && uint32_t(millis() - start) < 10000) delay(50);
+      return weatherClockValid(time(nullptr));
+    },
+    [](DailyClockStep, DailyTimeStatus) {});
+  bool synced = source != DailyClockSource::Unavailable;
+  diagnosticRecord(DiagnosticType::ClockEnd, synced ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error,
+                   synced ? DiagnosticCode::None : DiagnosticCode::Timeout);
+  return source;
+}
 
 struct DailyConfigStore {
   unsigned char activeSlot() { return dailyPrefs.getUChar("configsel", 0) == 1 ? 1 : 0; }
@@ -145,6 +181,9 @@ void sleepDaily(bool retryDisplay = false) {
                : pending.clockValid ? WakeScheduled : WakeRecovery;
       diagnosticRecord(DiagnosticType::Stage, registration.healthy() ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error,
                        registration.healthy() ? DiagnosticCode::Other : DiagnosticCode::Unavailable);
+      dailyDetails.flush([](DiagnosticDetail detail, DiagnosticOutcome outcome, uint32_t elapsed, uint32_t wall) {
+        diagnosticRecordDetailAt(detail, outcome, elapsed, wall);
+      });
     },
     []() { sleepDailyTouch(); Serial.flush(); esp_deep_sleep_start(); },
     []() { Serial.flush(); delay(30000); ESP.restart(); });
@@ -158,10 +197,11 @@ void setup() {
   rtc_gpio_deinit(GPIO_NUM_21); rtc_gpio_deinit(GPIO_NUM_0);
   Serial.begin(115200);
   if (cause == ESP_SLEEP_WAKEUP_EXT1) Serial.printf("Daily EXT1 wake mask: 0x%llx\n", (unsigned long long)wakePins);
-  diagnosticBegin(DiagnosticApp::Other, nullptr, "daily-1.1");
-  diagnosticRecord(DiagnosticType::AppStart);
+  diagnosticBegin(DiagnosticApp::Other, nullptr, "daily-1.2");
+  // Boot already identifies this app session. Keep room for the previous
+  // refresh's three source boundaries through an updater and the next wake.
   pinMode(BUTTON_1, INPUT_PULLUP); pinMode(0, INPUT_PULLUP);
-  setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1); tzset();
+  setenv("TZ", dailyTimezone, 1); tzset();
   WiFi.persistent(false);
   if (!sharedPrefs.begin("dashboard", false) || !dailyPrefs.begin("dailydash", false)) {
     sleepDaily(); return;
@@ -221,29 +261,34 @@ void setup() {
                      connected ? DiagnosticCode::None : DiagnosticCode::Network);
     if (connected) {
       diagnosticFlush(connection.url);
-      diagnosticRecord(DiagnosticType::ClockStart);
-      configTime(0, 0, "pool.ntp.org", "time.google.com");
-      start = millis();
-      while (!weatherClockValid(time(nullptr)) && millis() - start < 10000) delay(50);
-      bool synced = weatherClockValid(time(nullptr));
-      diagnosticRecord(DiagnosticType::ClockEnd, synced ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error,
-                       synced ? DiagnosticCode::None : DiagnosticCode::Timeout);
-      if (synced) {
-        updatedTransit = fetchDailyTransit(settings, freshTransit);
-        updatedWeather = fetchDailyWeather(settings.location, freshWeather);
-        diagnosticRecord(DiagnosticType::Stage, updatedTransit ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error,
-                         updatedTransit ? DiagnosticCode::None : DiagnosticCode::Network);
-        diagnosticRecord(DiagnosticType::Stage, updatedWeather ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error,
-                         updatedWeather ? DiagnosticCode::None : DiagnosticCode::Network);
+      DailyClockSource source = syncDailyClock();
+      DiagnosticDetail clockDetail = source == DailyClockSource::Manager ? DiagnosticDetail::ClockManagerEnd
+          : source == DailyClockSource::Rtc ? DiagnosticDetail::ClockRtc : DiagnosticDetail::ClockNtpEnd;
+      // This timestamp also marks the start of the transit request when the clock is valid.
+      captureDailyDetail(clockDetail, source == DailyClockSource::Unavailable ? DiagnosticOutcome::Error : DiagnosticOutcome::Ok);
+      if (source != DailyClockSource::Unavailable) {
+        auto result = dailyRefreshSources(
+          [&]() { return fetchDailyTransit(settings, freshTransit); },
+          [&]() { return fetchDailyWeather(settings.location, freshWeather); },
+          [](DailyRefreshStep step, bool ok) {
+            // Transit completion also marks the start of the weather request.
+            if (step == DailyRefreshStep::TransitEnd || step == DailyRefreshStep::WeatherEnd)
+              captureDailyDetail(step == DailyRefreshStep::TransitEnd ? DiagnosticDetail::TransitEnd : DiagnosticDetail::WeatherEnd,
+                                 ok ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error);
+          });
+        updatedTransit = result.transit; updatedWeather = result.weather;
       }
+      // Retry the background upload if the first attempt has already ended.
       diagnosticFlush(connection.url);
     }
     WiFi.mode(WIFI_OFF);
   } else diagnosticRecord(DiagnosticType::WifiEnd, DiagnosticOutcome::Error, DiagnosticCode::Unavailable);
   // Validate caches after clock synchronization, especially on cold startup.
   bool haveWeather = loadDailyWeather(weather), haveTransit = loadDailyTransit(transit);
-  if (updatedWeather) { saveDailyWeather(freshWeather); weather = freshWeather; haveWeather = true; }
-  if (updatedTransit) { saveDailyTransit(freshTransit); transit = freshTransit; haveTransit = true; }
+  haveWeather = dailyUseSnapshot(haveWeather, updatedWeather, weather, freshWeather,
+                                 [](const WeatherSnapshot& value) { saveDailyWeather(value); });
+  haveTransit = dailyUseSnapshot(haveTransit, updatedTransit, transit, freshTransit,
+                                 [](const DailyTransit& value) { saveDailyTransit(value); });
   // A clock correction may have crossed midnight during the requests.
   now = time(nullptr);
   if (haveTransit && !updatedTransit && weatherClockValid(now)

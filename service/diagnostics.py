@@ -12,6 +12,8 @@ TYPES = {
     'verify_start', 'verify_end', 'trial_start', 'confirm', 'rollback',
     'handoff', 'app_start', 'app_ready', 'display_start', 'display_end',
     'wifi_start', 'wifi_end', 'clock_start', 'clock_end', 'stage',
+    'transit_start', 'transit_end', 'weather_start', 'weather_end',
+    'clock_manager_end', 'clock_rtc', 'clock_ntp_end',
 }
 OUTCOMES = {'none', 'ok', 'error'}
 CODES = {'none', 'timeout', 'network', 'storage', 'invalid', 'verification',
@@ -115,20 +117,56 @@ def clear(db, board):
     # Keep sequence watermarks so an in-flight retry cannot restore cleared events.
 
 
+def display_event(event):
+    # daily-1.2 uses legacy Stage records in NVS and on the wire so an older
+    # updater can safely send them after a reset. Decode only that app version.
+    if event['app'] != 'other' or event['app_version'] != 'daily-1.2' or event['type'] != 'stage':
+        return event
+    markers = {
+        ('none', 'none'): ('transit_start', 'none'),
+        ('none', 'other'): ('weather_start', 'none'),
+        ('ok', 'network'): ('transit_end', 'none'),
+        ('error', 'network'): ('transit_end', 'network'),
+        ('ok', 'http'): ('weather_end', 'none'),
+        ('error', 'http'): ('weather_end', 'network'),
+        ('ok', 'invalid'): ('clock_manager_end', 'none'),
+        ('error', 'invalid'): ('clock_manager_end', 'unavailable'),
+        ('ok', 'storage'): ('clock_rtc', 'none'),
+        ('ok', 'timeout'): ('clock_ntp_end', 'none'),
+        ('error', 'timeout'): ('clock_ntp_end', 'timeout'),
+    }
+    decoded = markers.get((event['outcome'], event['code']))
+    if not decoded:
+        return event
+    return {**event, 'type': decoded[0], 'code': decoded[1]}
+
+
 def summary(rows):
-    durations = {name: [] for name in ('startup_ms', 'download_ms', 'verification_ms', 'trial_ms')}
+    rows = [display_event(event) for event in rows]
+    durations = {name: [] for name in ('startup_ms', 'download_ms', 'verification_ms', 'trial_ms',
+                                       'transit_ms', 'weather_ms')}
     counts = dict.fromkeys(('wifi_success', 'wifi_failure', 'clock_success', 'clock_failure',
                             'errors', 'rollbacks'), 0)
     starts = {}
+    sources = dict.fromkeys(('manager', 'rtc', 'ntp', 'unavailable'), 0)
     pairs = {'download_end': ('download_start', 'download_ms'),
              'verify_end': ('verify_start', 'verification_ms'),
-             'confirm': ('trial_start', 'trial_ms')}
+             'confirm': ('trial_start', 'trial_ms'),
+             'transit_end': ('transit_start', 'transit_ms'),
+             'weather_end': ('weather_start', 'weather_ms')}
     for event in rows:
         kind, elapsed = event['type'], event['elapsed_ms']
         key = (event['session'], event['app'])
+        # Daily's clock result shares the transit start, and transit completion
+        # shares the weather start. All timestamps remain milliseconds since boot.
+        daily = event['app'] == 'other' and event['app_version'] == 'daily-1.2'
+        if daily and event['outcome'] == 'ok' and kind in ('clock_manager_end', 'clock_rtc', 'clock_ntp_end'):
+            starts[key + ('transit_start',)] = elapsed
+        if daily and kind == 'transit_end':
+            starts[key + ('weather_start',)] = elapsed
         if kind == 'app_ready' and event['outcome'] == 'ok':
             durations['startup_ms'].append(elapsed)
-        if kind in ('download_start', 'verify_start', 'trial_start'):
+        if kind in ('download_start', 'verify_start', 'trial_start', 'transit_start', 'weather_start'):
             starts[key + (kind,)] = elapsed
         if kind in pairs:
             start_kind, metric = pairs[kind]
@@ -137,9 +175,18 @@ def summary(rows):
                 durations[metric].append(elapsed - start)
         if kind in ('wifi_end', 'clock_end') and event['outcome'] in ('ok', 'error'):
             counts[kind.split('_')[0] + ('_success' if event['outcome'] == 'ok' else '_failure')] += 1
+        if kind == 'clock_manager_end' and event['outcome'] == 'ok':
+            sources['manager'] += 1
+        elif kind == 'clock_rtc' and event['outcome'] == 'ok':
+            sources['rtc'] += 1
+        elif kind == 'clock_ntp_end':
+            if event['outcome'] == 'ok':
+                sources['ntp'] += 1
+            elif event['outcome'] == 'error':
+                sources['unavailable'] += 1
         counts['errors'] += event['outcome'] == 'error'
         counts['rollbacks'] += kind == 'rollback'
-    return {**counts, 'lost': max((event['lost'] for event in rows), default=0),
+    return {**counts, 'clock_sources': sources, 'lost': max((event['lost'] for event in rows), default=0),
             **{key: {'count': len(values),
                                'average': round(sum(values) / len(values)) if values else None}
                          for key, values in durations.items()}}
@@ -153,7 +200,7 @@ def timeline(db, board, kind=None, app=None, before=None, limit=100):
         raise ValueError('Invalid diagnostic pagination')
     all_rows = db.execute('SELECT payload, received, id FROM diagnostic_events WHERE board=? ORDER BY id',
                           (board,)).fetchall()
-    events = [json.loads(row[0]) for row in all_rows]
+    events = [display_event(json.loads(row[0])) for row in all_rows]
     recent_errors = [{'id': row[2], 'received': row[1], **event}
                      for row, event in zip(reversed(all_rows), reversed(events))
                      if event['outcome'] == 'error']
@@ -166,7 +213,7 @@ def timeline(db, board, kind=None, app=None, before=None, limit=100):
                       ' AND '.join(clauses) + ' ORDER BY id DESC', params)
     selected = []
     for ident, received, payload in rows:
-        event = json.loads(payload)
+        event = display_event(json.loads(payload))
         if (kind is None or event['type'] == kind) and (app is None or event['app'] == app):
             selected.append({'id': ident, 'received': received, **event})
             if len(selected) > limit:

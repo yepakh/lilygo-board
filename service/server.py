@@ -6,6 +6,7 @@ import json
 import mimetypes
 import re
 import sqlite3
+import time
 import uuid
 from urllib.parse import parse_qs, urlsplit
 
@@ -136,6 +137,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = urlsplit(self.path)
+        if url.path == '/api/time':
+            return self.reply(200, {'unix_seconds': int(time.time())})
         if url.path == '/api/diagnostics/boards':
             with self.db() as db:
                 return self.reply(200, diagnostics.boards(db))

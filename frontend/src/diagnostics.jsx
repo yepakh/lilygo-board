@@ -2,7 +2,8 @@ import React, { useEffect, useRef, useState } from "react";
 
 const types = ["boot", "updater_select", "download_start", "download_end", "verify_start",
   "verify_end", "trial_start", "confirm", "rollback", "handoff", "app_start", "app_ready",
-  "display_start", "display_end", "wifi_start", "wifi_end", "clock_start", "clock_end", "stage"];
+  "display_start", "display_end", "wifi_start", "wifi_end", "clock_start", "clock_end", "stage",
+  "transit_start", "transit_end", "weather_start", "weather_end", "clock_manager_end", "clock_rtc", "clock_ntp_end"];
 const apps = ["updater", "dashboard", "bus_scheduler", "other"];
 const label = (value) => value.replaceAll("_", " ");
 const date = (value) => value == null ? "Unknown" : new Date(value).toLocaleString();
@@ -107,10 +108,13 @@ export function DiagnosticsPage() {
         <h2>Retained history</h2>
         <p>{data.range.count} events · {date(data.range.first)} – {date(data.range.last)}</p>
         <dl className="diagnostic-stats">
-          {["startup_ms", "download_ms", "verification_ms", "trial_ms"].map((key) =>
+          {["startup_ms", "download_ms", "verification_ms", "trial_ms", "transit_ms", "weather_ms"].filter((key) => summary[key]).map((key) =>
             <div key={key}><dt>{label(key.replace("_ms", ""))}</dt><dd>{duration(summary[key])}</dd></div>)}
           <div><dt>Wi-Fi</dt><dd>{summary.wifi_success} successes · {summary.wifi_failure} failures</dd></div>
           <div><dt>Clock sync</dt><dd>{summary.clock_success} successes · {summary.clock_failure} failures</dd></div>
+          {summary.clock_sources && <div><dt>Clock sources</dt><dd>
+            {summary.clock_sources.manager} manager · {summary.clock_sources.rtc} RTC · {summary.clock_sources.ntp} NTP · {summary.clock_sources.unavailable} unavailable
+          </dd></div>}
           <div><dt>Errors</dt><dd>{summary.errors}</dd></div>
           <div><dt>Rollbacks</dt><dd>{summary.rollbacks}</dd></div>
           <div><dt>Reported queue losses</dt><dd>{summary.lost}</dd></div>

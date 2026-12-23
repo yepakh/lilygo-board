@@ -33,3 +33,6 @@ A short encouraging message selected for the local calendar day.
 
 **Saved snapshot**:
 The last successful data for a matching source, shown with its original update time.
+
+**Manager time**:
+UTC Unix seconds supplied by the Firmware Manager host clock to a board on the trusted LAN.

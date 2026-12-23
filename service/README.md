@@ -12,6 +12,11 @@ The base API provides `GET /api/base/releases`, `POST /api/base/releases` with `
 
 The manager stores firmware binaries, previews, descriptions and configuration templates. Its selection page is for choosing and applying firmware; `/manage` is for adding, editing and deleting entries. The API can also be used by scripts or agents.
 
+`GET /api/time` returns `{"unix_seconds": <UTC Unix seconds>}` from the
+manager host clock, with `Cache-Control: no-store`. It does not use the
+database. Keep the host clock synchronized. The service uses unauthenticated
+HTTP on the trusted LAN, so devices must trust that network and manager.
+
 ## Run locally
 
 Install Node.js 22 and Python 3.8 or newer. Build the frontend once, then start the service from the repository root:
@@ -33,6 +38,18 @@ events from the same boot session. Missing pairs remain unknown. Startup is
 the elapsed time at a successful `app_ready` event. Trial duration is available
 when trial start and confirmation share a session. A rollback after a reboot
 has no comparable elapsed-time origin.
+
+Transit and weather durations use separate start and end events from the same
+session and application. Clock source events distinguish manager, RTC and NTP
+success, and NTP failure. An RTC or NTP result indicates the manager could not
+provide time. Older events remain valid and missing pairs have no duration.
+Daily 1.2 stores these as Stage events with reserved outcome and code pairs.
+The manager decodes them only for the `other` app with version `daily-1.2`.
+This keeps the NVS record format and enum values compatible with older updaters.
+The marker pairs are defined in `DiagnosticsQueue.h` and `diagnostics.py`.
+The clock result also marks the transit start, and transit completion marks
+the weather start. These three timestamps are appended together before sleep
+to preserve a complete trace through a failed upload and the next boot.
 
 The board posts up to 8 events to `POST /api/diagnostics/events`. The body has
 `board` and `events`. Each event has `session`, `seq`, `app`, `type`,

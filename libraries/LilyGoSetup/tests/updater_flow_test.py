@@ -6,6 +6,9 @@ import tempfile
 
 root = Path(__file__).resolve().parents[3]
 source = (root / "apps/FirmwareUpdater/FirmwareUpdater.ino").read_text()
+startup = source.split("void setup() {", 1)[1].split("void loop()", 1)[0]
+assert "delay(1000)" not in startup, "Updater must not pause unconditionally on startup"
+assert startup.index("pinMode(setupButton, INPUT_PULLUP)") < startup.index("setupButtonHeld()")
 start = source.index("    SetupResult result =")
 end = source.index("    ESP.restart();", start) + len("    ESP.restart();")
 setup = source[start:end]
@@ -107,6 +110,11 @@ void requestFlow(Request& request) {
 REQUEST
 }
 int main() {
+  clockMs=5000; simulatePress=true; pressUntil=6990;
+  if (setupButtonHeld()) return 1;
+  clockMs=5000; pressUntil=7010;
+  if (!setupButtonHeld() || clockMs != 7000) return 1;
+  simulatePress=false;
   savedFlow();
   bool ok = restarted && refreshedBeforeRestart;
   if (!ok) puts("RED: saved setup restarts without refreshing the QR screen");

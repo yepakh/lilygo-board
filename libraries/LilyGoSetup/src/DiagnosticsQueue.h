@@ -19,6 +19,19 @@ enum class DiagnosticCode : uint8_t {
 enum class DiagnosticReset : uint8_t { Unknown, PowerOn, Software, DeepSleep, Brownout, Watchdog, Panic };
 enum class DiagnosticWake : uint8_t { None, Button, Timer, Other };
 
+// daily-1.2 stores detail in existing Stage records so an older updater can
+// safely read the same NVS queue. The manager decodes these markers by app version.
+enum class DiagnosticDetail { TransitEnd, WeatherEnd, ClockManagerEnd, ClockRtc, ClockNtpEnd };
+inline DiagnosticCode diagnosticDetailCode(DiagnosticDetail detail) {
+  switch (detail) {
+    case DiagnosticDetail::TransitEnd: return DiagnosticCode::Network;
+    case DiagnosticDetail::WeatherEnd: return DiagnosticCode::Http;
+    case DiagnosticDetail::ClockManagerEnd: return DiagnosticCode::Invalid;
+    case DiagnosticDetail::ClockRtc: return DiagnosticCode::Storage;
+    default: return DiagnosticCode::Timeout;
+  }
+}
+
 struct DiagnosticEvent {
   char session[33], baseVersion[48], appVersion[48];
   uint32_t seq, elapsed, wall, lost;

@@ -7,12 +7,18 @@ SETUP = SOURCE.split("void setup() {", 1)[1].split("void loop()", 1)[0]
 
 
 class DailySetupFlowTests(unittest.TestCase):
+    def test_boot_is_the_daily_start_marker(self):
+        self.assertIn('diagnosticBegin(DiagnosticApp::Other, nullptr, "daily-1.2")', SETUP)
+        self.assertNotIn("diagnosticRecord(DiagnosticType::AppStart)", SETUP)
+        self.assertIn("diagnosticRecord(DiagnosticType::AppReady", SETUP)
+
     def test_setup_return_reaches_dashboard_before_sleep(self):
         before, call, after = SETUP.partition("configureDailyBoard();")
         self.assertTrue(call)
         before_render, render, after_render = after.partition("renderDaily(")
         self.assertTrue(render)
-        self.assertNotRegex(before_render, r"\b(?:sleepDaily|return)\b")
+        # Value-returning callbacks do not exit setup().
+        self.assertNotRegex(before_render, r"\bsleepDaily\b|\breturn\s*;")
         self.assertRegex(before, r"if\s*\(\s*middleSetup\s*\|\|\s*!connection\.ssid\[0\]\s*\)\s*$")
         self.assertIn("showPage();", after_render)
         self.assertIn("sleepDaily(!pageShown);", after_render)

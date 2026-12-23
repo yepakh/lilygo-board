@@ -1,4 +1,5 @@
 #pragma once
+#include <Arduino.h>
 #include <WiFiClientSecure.h>
 #include <LilyGoWeatherFlow.h>
 #include <ArduinoJson.h>
@@ -52,7 +53,12 @@ inline bool dailyRequest(const char* host, const char* request, size_t limit,
   tls.setCACert(roots);
   tls.setHandshakeTimeout(8);
   tls.setTimeout(8);
-  if (!tls.connect(host, 443, 8000)) return false;
+  bool connected = tls.connect(host, 443, 8000);
+  // Capture internal heap and fragmentation while the TLS client is alive.
+  // Hosts here are fixed public data providers and contain no configuration.
+  Serial.printf("Daily TLS %s connected=%d heap=%u largest=%u min=%u psram=%u\n", host, connected,
+                ESP.getFreeHeap(), ESP.getMaxAllocHeap(), ESP.getMinFreeHeap(), ESP.getFreePsram());
+  if (!connected) return false;
   size_t size = strlen(request);
   if (tls.write(reinterpret_cast<const uint8_t*>(request), size) != size) { tls.stop(); return false; }
   WeatherHeaders headers(millis(), true);

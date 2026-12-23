@@ -6,6 +6,9 @@
 #include <string>
 #include <vector>
 
+static_assert(static_cast<int>(DiagnosticType::Stage) == 18, "Stored event types must remain compatible");
+static_assert(static_cast<int>(DiagnosticCode::Other) == 8, "Stored codes must remain compatible");
+
 struct MemoryStore {
   unsigned char data[2][sizeof(DiagnosticState)]{};
   bool present[2]{};
@@ -21,6 +24,27 @@ struct MemoryStore {
     return !interrupt;
   }
 };
+
+void testDailyMarkersInLegacyQueue() {
+  MemoryStore store;
+  DiagnosticsQueue<MemoryStore> oldQueue(store);
+  oldQueue.load();
+  assert(oldQueue.begin("0123456789abcdef0123456789abcdef", DiagnosticApp::Other, "1", "daily-1.2"));
+  const DiagnosticDetail details[] = {DiagnosticDetail::TransitEnd,
+    DiagnosticDetail::WeatherEnd, DiagnosticDetail::ClockManagerEnd,
+    DiagnosticDetail::ClockRtc, DiagnosticDetail::ClockNtpEnd};
+  for (auto detail : details)
+    assert(oldQueue.record(DiagnosticType::Stage, DiagnosticOutcome::Ok, diagnosticDetailCode(detail), 10, 0));
+  DiagnosticsQueue<MemoryStore> reboot(store);
+  reboot.load();
+  DiagnosticEvent batch[DIAGNOSTIC_BATCH];
+  assert(reboot.peek(batch) == 5);
+  for (unsigned i = 0; i < 5; ++i) {
+    assert(batch[i].type == DiagnosticType::Stage && batch[i].code == diagnosticDetailCode(details[i]));
+    assert(!strcmp(batch[i].appVersion, "daily-1.2"));
+  }
+  assert(reboot.ack(batch[4]));
+}
 
 // Model NVS keys and interruption at either the event or header write.
 struct FakePreferences {
@@ -137,6 +161,7 @@ void testSharedCapacity() {
 }
 
 int main() {
+  testDailyMarkersInLegacyQueue();
   testRing();
   testSharedCapacity();
   MemoryStore store;

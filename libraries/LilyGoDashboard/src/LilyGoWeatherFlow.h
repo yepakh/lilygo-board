@@ -10,6 +10,7 @@ struct WeatherHeaders {
   static constexpr size_t maxBytes = 8192, maxLine = 512, maxBody = 131072;
   uint32_t started;
   size_t bytes = 0, length = 0;
+  size_t bodyLength = 0;
   bool cr = false, statusRead = false;
   bool allowChunked = false, chunked = false, hasLength = false;
   char line[maxLine]{};
@@ -67,6 +68,7 @@ struct WeatherHeaders {
             size = size * 10 + size_t(*p - '0');
             if (size > maxBody) return WeatherHeaderResult::Invalid;
           }
+          bodyLength = size;
         }
       }
       length = 0;
