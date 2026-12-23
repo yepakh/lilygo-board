@@ -9,6 +9,7 @@
 #include "daily_fetch.h"
 #include "daily_clock_http.h"
 #include "daily_refresh.h"
+#include "daily_parallel.h"
 #include "daily_diagnostics.h"
 #include "daily_buttons.h"
 
@@ -24,8 +25,13 @@ DailySchedule pending{false, 0, weatherClockRetrySeconds};
 bool pageShown = false;
 DailyDetailBuffer dailyDetails;
 
-void captureDailyDetail(DiagnosticDetail detail, DiagnosticOutcome outcome = DiagnosticOutcome::None) {
+void captureDailyDetail(DiagnosticDetail detail, DiagnosticOutcome outcome) {
   dailyDetails.add(detail, outcome, millis(), diagnosticWall());
+}
+void captureDailyDetailAt(DiagnosticDetail detail, DiagnosticOutcome outcome, uint32_t elapsed) {
+  uint32_t wall = diagnosticWall();
+  uint32_t age = uint32_t(millis() - elapsed) / 1000;
+  dailyDetails.add(detail, outcome, elapsed, wall && wall > age ? wall - age : 0);
 }
 
 DailyClockSource syncDailyClock() {
@@ -179,8 +185,8 @@ void sleepDaily(bool retryDisplay = false) {
     [&](const WeatherWakeRegistration& registration) {
       wakeKind = !registration.timer ? 0 : retryDisplay ? WakeRefresh : registration.retry ? WakeRelease
                : pending.clockValid ? WakeScheduled : WakeRecovery;
-      diagnosticRecord(DiagnosticType::Stage, registration.healthy() ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error,
-                       registration.healthy() ? DiagnosticCode::Other : DiagnosticCode::Unavailable);
+      if (!registration.healthy())
+        diagnosticRecord(DiagnosticType::Stage, DiagnosticOutcome::Error, DiagnosticCode::Unavailable);
       dailyDetails.flush([](DiagnosticDetail detail, DiagnosticOutcome outcome, uint32_t elapsed, uint32_t wall) {
         diagnosticRecordDetailAt(detail, outcome, elapsed, wall);
       });
@@ -197,9 +203,8 @@ void setup() {
   rtc_gpio_deinit(GPIO_NUM_21); rtc_gpio_deinit(GPIO_NUM_0);
   Serial.begin(115200);
   if (cause == ESP_SLEEP_WAKEUP_EXT1) Serial.printf("Daily EXT1 wake mask: 0x%llx\n", (unsigned long long)wakePins);
-  diagnosticBegin(DiagnosticApp::Other, nullptr, "daily-1.2");
-  // Boot already identifies this app session. Keep room for the previous
-  // refresh's three source boundaries through an updater and the next wake.
+  diagnosticBegin(DiagnosticApp::Other, nullptr, "daily-1.3");
+  // Keep both timing pairs and the four source markers through the next boot.
   pinMode(BUTTON_1, INPUT_PULLUP); pinMode(0, INPUT_PULLUP);
   setenv("TZ", dailyTimezone, 1); tzset();
   WiFi.persistent(false);
@@ -262,20 +267,23 @@ void setup() {
     if (connected) {
       diagnosticFlush(connection.url);
       DailyClockSource source = syncDailyClock();
-      DiagnosticDetail clockDetail = source == DailyClockSource::Manager ? DiagnosticDetail::ClockManagerEnd
-          : source == DailyClockSource::Rtc ? DiagnosticDetail::ClockRtc : DiagnosticDetail::ClockNtpEnd;
-      // This timestamp also marks the start of the transit request when the clock is valid.
-      captureDailyDetail(clockDetail, source == DailyClockSource::Unavailable ? DiagnosticOutcome::Error : DiagnosticOutcome::Ok);
+      if (source == DailyClockSource::Unavailable)
+        captureDailyDetail(DiagnosticDetail::ClockNtpEnd, DiagnosticOutcome::Error);
       if (source != DailyClockSource::Unavailable) {
         auto result = dailyRefreshSources(
+          []() { return millis(); },
           [&]() { return fetchDailyTransit(settings, freshTransit); },
           [&]() { return fetchDailyWeather(settings.location, freshWeather); },
-          [](DailyRefreshStep step, bool ok) {
-            // Transit completion also marks the start of the weather request.
-            if (step == DailyRefreshStep::TransitEnd || step == DailyRefreshStep::WeatherEnd)
-              captureDailyDetail(step == DailyRefreshStep::TransitEnd ? DiagnosticDetail::TransitEnd : DiagnosticDetail::WeatherEnd,
-                                 ok ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error);
+          DailyParallelRunner{},
+          [source](DailyRefreshStep step, bool ok, uint32_t elapsed, bool parallel) {
+            if (step != DailyRefreshStep::WeatherStart) {
+              DiagnosticDetail detail = step == DailyRefreshStep::TransitStart ? dailySourceStartDetail(source, parallel)
+                  : step == DailyRefreshStep::TransitEnd ? DiagnosticDetail::TransitEnd : DiagnosticDetail::WeatherEnd;
+              captureDailyDetailAt(detail, step == DailyRefreshStep::TransitStart ? DiagnosticOutcome::None :
+                                   ok ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error, elapsed);
+            }
           });
+        Serial.printf("Daily Arduino task stack high-water=%u\n", unsigned(uxTaskGetStackHighWaterMark(nullptr)));
         updatedTransit = result.transit; updatedWeather = result.weather;
       }
       // Retry the background upload if the first attempt has already ended.

@@ -19,15 +19,25 @@ enum class DiagnosticCode : uint8_t {
 enum class DiagnosticReset : uint8_t { Unknown, PowerOn, Software, DeepSleep, Brownout, Watchdog, Panic };
 enum class DiagnosticWake : uint8_t { None, Button, Timer, Other };
 
-// daily-1.2 stores detail in existing Stage records so an older updater can
-// safely read the same NVS queue. The manager decodes these markers by app version.
-enum class DiagnosticDetail { TransitEnd, WeatherEnd, ClockManagerEnd, ClockRtc, ClockNtpEnd };
+// Daily stores details in existing Stage records so older updaters can read
+// the same NVS queue. The manager decodes these markers by app version.
+enum class DiagnosticDetail { TransitEnd, WeatherEnd, ClockManagerEnd, ClockRtc, ClockNtpEnd,
+                              TransitStart, WeatherStart, ParallelManagerStart, ParallelRtcStart,
+                              ParallelNtpStart, SerialManagerStart, SerialRtcStart, SerialNtpStart };
 inline DiagnosticCode diagnosticDetailCode(DiagnosticDetail detail) {
   switch (detail) {
     case DiagnosticDetail::TransitEnd: return DiagnosticCode::Network;
     case DiagnosticDetail::WeatherEnd: return DiagnosticCode::Http;
     case DiagnosticDetail::ClockManagerEnd: return DiagnosticCode::Invalid;
     case DiagnosticDetail::ClockRtc: return DiagnosticCode::Storage;
+    case DiagnosticDetail::TransitStart: return DiagnosticCode::None;
+    case DiagnosticDetail::WeatherStart: return DiagnosticCode::Other;
+    case DiagnosticDetail::ParallelManagerStart: return DiagnosticCode::None;
+    case DiagnosticDetail::ParallelRtcStart: return DiagnosticCode::Storage;
+    case DiagnosticDetail::ParallelNtpStart: return DiagnosticCode::Timeout;
+    case DiagnosticDetail::SerialManagerStart: return DiagnosticCode::Other;
+    case DiagnosticDetail::SerialRtcStart: return DiagnosticCode::Network;
+    case DiagnosticDetail::SerialNtpStart: return DiagnosticCode::Http;
     default: return DiagnosticCode::Timeout;
   }
 }

@@ -77,7 +77,74 @@ static void verifyTrace(const decltype(Preferences::values)& saved, bool oldUpda
   }
   assert(clock && transit && weather);
 }
+
+static void verifyParallelTrace(bool oldUpdater, bool parallel) {
+  Preferences::values.clear();
+  Store store; Queue queue(store); queue.load();
+  assert(queue.begin("0123456789abcdef0123456789abcdef", DiagnosticApp::Other, nullptr, "daily-1.3"));
+  record(queue, DiagnosticType::Boot, 0);
+  record(queue, DiagnosticType::WifiStart, 2); record(queue, DiagnosticType::WifiEnd, 3, DiagnosticOutcome::Ok);
+  record(queue, DiagnosticType::ClockStart, 4);
+  record(queue, DiagnosticType::ClockEnd, 99, DiagnosticOutcome::Ok);
+  record(queue, DiagnosticType::DisplayStart, 460); record(queue, DiagnosticType::DisplayEnd, 500, DiagnosticOutcome::Ok);
+  record(queue, DiagnosticType::AppReady, 501, DiagnosticOutcome::Ok);
+  DailyDetailBuffer details;
+  details.add(dailySourceStartDetail(DailyClockSource::Rtc, parallel), DiagnosticOutcome::None, 100, 0);
+  if (parallel) {
+    details.add(DiagnosticDetail::WeatherEnd, DiagnosticOutcome::Ok, 180, 0);
+    details.add(DiagnosticDetail::TransitEnd, DiagnosticOutcome::Error, 450, 0);
+  } else {
+    details.add(DiagnosticDetail::TransitEnd, DiagnosticOutcome::Error, 200, 0);
+    details.add(DiagnosticDetail::WeatherEnd, DiagnosticOutcome::Ok, 450, 0);
+  }
+  details.flush([&](DiagnosticDetail detail, DiagnosticOutcome outcome, uint32_t elapsed, uint32_t wall) {
+    assert(queue.record(DiagnosticType::Stage, outcome, diagnosticDetailCode(detail), elapsed, wall));
+  });
+  DiagnosticState state{}; newest(store, state);
+  assert(state.count == DIAGNOSTIC_CAPACITY - 1 && state.lost == 0);
+  if (oldUpdater) {
+    DiagnosticType types[] = {DiagnosticType::Boot, DiagnosticType::WifiStart, DiagnosticType::WifiEnd,
+                              DiagnosticType::UpdaterSelect, DiagnosticType::UpdaterSelect, DiagnosticType::Handoff};
+    for (unsigned i = 0; i < 6; ++i) legacyAppend(store, types[i], i);
+  }
+  // The legacy updater and next boot can evict native pairs. The final three
+  // markers retain both source durations and the clock source.
+  Queue next(store); next.load();
+  assert(next.begin("11111111111111111111111111111111", DiagnosticApp::Other, nullptr, "daily-1.3"));
+  record(next, DiagnosticType::Boot, 0);
+  record(next, DiagnosticType::WifiStart, 2); record(next, DiagnosticType::WifiEnd, 3, DiagnosticOutcome::Ok);
+  newest(store, state);
+  bool clockStart = false, clockEnd = false, displayStart = false, displayEnd = false;
+  unsigned markers = 0;
+  for (size_t i = 0; i < state.count; ++i) {
+    const auto& e = state.events[i];
+    if (strcmp(e.session, "0123456789abcdef0123456789abcdef")) continue;
+    clockStart |= e.type == DiagnosticType::ClockStart && e.elapsed == 4;
+    clockEnd |= e.type == DiagnosticType::ClockEnd && e.elapsed == 99 && e.code == DiagnosticCode::None;
+    displayStart |= e.type == DiagnosticType::DisplayStart && e.elapsed == 460;
+    displayEnd |= e.type == DiagnosticType::DisplayEnd && e.elapsed == 500;
+    markers += e.type == DiagnosticType::Stage;
+  }
+  assert(markers == 3);
+  if (!oldUpdater) assert(clockStart && clockEnd && displayStart && displayEnd);
+  bool start = false, transit = false, weather = false;
+  for (size_t i = 0; i < state.count; ++i) {
+    const auto& e = state.events[i];
+    if (strcmp(e.session, "0123456789abcdef0123456789abcdef") || e.type != DiagnosticType::Stage) continue;
+    start |= e.elapsed == 100 && e.outcome == DiagnosticOutcome::None &&
+             diagnosticDetailCode(dailySourceStartDetail(DailyClockSource::Rtc, parallel)) == e.code;
+    transit |= e.code == DiagnosticCode::Network && e.outcome == DiagnosticOutcome::Error;
+    weather |= e.code == DiagnosticCode::Http && e.outcome == DiagnosticOutcome::Ok;
+  }
+  assert(start && transit && weather);
+}
 int main() {
+  assert(diagnosticDetailCode(dailySourceStartDetail(DailyClockSource::Manager, true)) == DiagnosticCode::None);
+  assert(diagnosticDetailCode(dailySourceStartDetail(DailyClockSource::Rtc, true)) == DiagnosticCode::Storage);
+  assert(diagnosticDetailCode(dailySourceStartDetail(DailyClockSource::Ntp, true)) == DiagnosticCode::Timeout);
+  assert(diagnosticDetailCode(dailySourceStartDetail(DailyClockSource::Manager, false)) == DiagnosticCode::Other);
+  assert(diagnosticDetailCode(dailySourceStartDetail(DailyClockSource::Rtc, false)) == DiagnosticCode::Network);
+  assert(diagnosticDetailCode(dailySourceStartDetail(DailyClockSource::Ntp, false)) == DiagnosticCode::Http);
   Store store; Queue queue(store); queue.load();
   assert(queue.begin("0123456789abcdef0123456789abcdef", DiagnosticApp::Other, nullptr, "daily-1.2"));
   record(queue, DiagnosticType::Boot, 0);
@@ -97,4 +164,6 @@ int main() {
   const auto saved = Preferences::values;
   verifyTrace(saved, false);
   verifyTrace(saved, true);
+  for (bool oldUpdater : {false, true})
+    for (bool parallel : {false, true}) verifyParallelTrace(oldUpdater, parallel);
 }

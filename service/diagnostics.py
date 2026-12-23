@@ -118,10 +118,21 @@ def clear(db, board):
 
 
 def display_event(event):
-    # daily-1.2 uses legacy Stage records in NVS and on the wire so an older
+    # Daily uses legacy Stage records in NVS and on the wire so an older
     # updater can safely send them after a reset. Decode only that app version.
-    if event['app'] != 'other' or event['app_version'] != 'daily-1.2' or event['type'] != 'stage':
+    if event['app'] != 'other' or event['app_version'] not in ('daily-1.2', 'daily-1.3'):
         return event
+    if event['type'] != 'stage':
+        return event
+    if event['app_version'] == 'daily-1.3' and event['outcome'] == 'none':
+        starts = {
+            'none': ('manager', 'parallel'), 'storage': ('rtc', 'parallel'), 'timeout': ('ntp', 'parallel'),
+            'other': ('manager', 'sequential'), 'network': ('rtc', 'sequential'), 'http': ('ntp', 'sequential'),
+        }
+        source = starts.get(event['code'])
+        if source:
+            return {**event, 'type': 'transit_start', 'code': 'none',
+                    'clock_source': source[0], 'fetch_mode': source[1]}
     markers = {
         ('none', 'none'): ('transit_start', 'none'),
         ('none', 'other'): ('weather_start', 'none'),
@@ -148,6 +159,7 @@ def summary(rows):
     counts = dict.fromkeys(('wifi_success', 'wifi_failure', 'clock_success', 'clock_failure',
                             'errors', 'rollbacks'), 0)
     starts = {}
+    daily_modes = {}
     sources = dict.fromkeys(('manager', 'rtc', 'ntp', 'unavailable'), 0)
     pairs = {'download_end': ('download_start', 'download_ms'),
              'verify_end': ('verify_start', 'verification_ms'),
@@ -157,12 +169,19 @@ def summary(rows):
     for event in rows:
         kind, elapsed = event['type'], event['elapsed_ms']
         key = (event['session'], event['app'])
-        # Daily's clock result shares the transit start, and transit completion
-        # shares the weather start. All timestamps remain milliseconds since boot.
+        # Daily 1.2 shares boundaries. Daily 1.3 records independent starts.
+        # All timestamps remain milliseconds since boot.
         daily = event['app'] == 'other' and event['app_version'] == 'daily-1.2'
         if daily and event['outcome'] == 'ok' and kind in ('clock_manager_end', 'clock_rtc', 'clock_ntp_end'):
             starts[key + ('transit_start',)] = elapsed
         if daily and kind == 'transit_end':
+            starts[key + ('weather_start',)] = elapsed
+        if kind == 'transit_start' and event.get('fetch_mode'):
+            daily_modes[key] = event['fetch_mode']
+            if event['fetch_mode'] == 'parallel':
+                starts[key + ('weather_start',)] = elapsed
+            sources[event['clock_source']] += 1
+        if kind == 'transit_end' and daily_modes.get(key) == 'sequential':
             starts[key + ('weather_start',)] = elapsed
         if kind == 'app_ready' and event['outcome'] == 'ok':
             durations['startup_ms'].append(elapsed)

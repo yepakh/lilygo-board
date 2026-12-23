@@ -44,12 +44,20 @@ session and application. Clock source events distinguish manager, RTC and NTP
 success, and NTP failure. An RTC or NTP result indicates the manager could not
 provide time. Older events remain valid and missing pairs have no duration.
 Daily 1.2 stores these as Stage events with reserved outcome and code pairs.
-The manager decodes them only for the `other` app with version `daily-1.2`.
+Daily 1.3 uses three Stage events for source timing and the clock source.
+The manager decodes them only for the `other` app with those versions.
 This keeps the NVS record format and enum values compatible with older updaters.
 The marker pairs are defined in `DiagnosticsQueue.h` and `diagnostics.py`.
-The clock result also marks the transit start, and transit completion marks
-the weather start. These three timestamps are appended together before sleep
-to preserve a complete trace through a failed upload and the next boot.
+In 1.2 the clock result marks transit start and transit completion marks weather
+start. In 1.3 the first marker encodes clock source and fetch mode. Parallel
+durations start at shared dispatch, including task scheduling. Sequential
+weather timing starts at transit completion. The other markers record each
+source's completion. An unavailable clock is recorded separately.
+Native clock and display start/end pairs can be evicted by the legacy FIFO
+updater. The three source markers are appended last to preserve source timing
+through the supported updater and next boot.
+The timestamps are appended together before sleep to preserve the trace
+through a failed upload and the next boot.
 
 The board posts up to 8 events to `POST /api/diagnostics/events`. The body has
 `board` and `events`. Each event has `session`, `seq`, `app`, `type`,

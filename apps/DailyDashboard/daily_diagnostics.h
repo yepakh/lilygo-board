@@ -1,5 +1,19 @@
 #pragma once
 #include <DiagnosticsQueue.h>
+#include "daily_clock.h"
+
+// The first source marker carries the clock source and fetch mode. Three
+// markers survive the legacy updater's FIFO eviction, like daily-1.2.
+inline DiagnosticDetail dailySourceStartDetail(DailyClockSource source, bool parallel) {
+  if (parallel) {
+    if (source == DailyClockSource::Manager) return DiagnosticDetail::ParallelManagerStart;
+    if (source == DailyClockSource::Rtc) return DiagnosticDetail::ParallelRtcStart;
+    return DiagnosticDetail::ParallelNtpStart;
+  }
+  if (source == DailyClockSource::Manager) return DiagnosticDetail::SerialManagerStart;
+  if (source == DailyClockSource::Rtc) return DiagnosticDetail::SerialRtcStart;
+  return DiagnosticDetail::SerialNtpStart;
+}
 
 // Capture the real boundaries in RAM and append the source trace at sleep.
 // This also leaves it near the tail for older updaters using FIFO eviction.

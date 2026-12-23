@@ -83,13 +83,13 @@ test-weather-dashboard:
 .PHONY: test-daily-dashboard
 test-daily-dashboard:
 	mkdir -p build/tests
-	$(CXX) -std=c++11 -Wall -Wextra -Werror -I libraries/LilyGoSetup/src apps/DailyDashboard/tests/daily_diagnostics_test.cpp -o build/tests/daily-diagnostics-test
+	$(CXX) -std=c++11 -Wall -Wextra -Werror -I libraries/LilyGoSetup/src -I libraries/LilyGoDashboard/src apps/DailyDashboard/tests/daily_diagnostics_test.cpp -o build/tests/daily-diagnostics-test
 	./build/tests/daily-diagnostics-test
 	$(CXX) -std=c++11 -Wall -Wextra -Werror -I libraries/LilyGoDashboard/src apps/DailyDashboard/tests/daily_time_exchange_test.cpp -o build/tests/daily-time-exchange-test
 	./build/tests/daily-time-exchange-test
 	$(CXX) -std=c++11 -Wall -Wextra -Werror -I libraries/LilyGoDashboard/src apps/DailyDashboard/tests/daily_time_response_test.cpp -o build/tests/daily-time-response-test
 	./build/tests/daily-time-response-test
-	$(CXX) -std=c++11 -Wall -Wextra -Werror apps/DailyDashboard/tests/daily_refresh_test.cpp -o build/tests/daily-refresh-test
+	$(CXX) -std=c++11 -Wall -Wextra -Werror -pthread apps/DailyDashboard/tests/daily_refresh_test.cpp -o build/tests/daily-refresh-test
 	./build/tests/daily-refresh-test
 	$(CXX) -std=c++11 -Wall -Wextra -Werror -I libraries/LilyGoDashboard/src apps/DailyDashboard/tests/daily_clock_test.cpp -o build/tests/daily-clock-test
 	./build/tests/daily-clock-test

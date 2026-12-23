@@ -37,15 +37,36 @@ transit requests continue to validate TLS certificates.
 Diagnostics record separate transit and weather durations and the clock source.
 Uploads run in a background task after Wi-Fi connects and never block the data
 requests. Older managers accept the stored Stage records as generic events.
-The clock result marks transit start, and transit completion marks weather
-start. These timestamps are saved together before sleep for the next upload.
+Three markers are saved together before sleep for the next upload. In parallel
+mode both durations begin at dispatch, including task admission and scheduling.
+In sequential mode transit completion marks weather dispatch. Each source
+records its own completion. The updated manager decodes daily-1.3 markers
+and continues to decode daily-1.2 records.
 Daily uses the boot event as its start marker and retains `app_ready` for
-startup timing. It omits the redundant `app_start` event to leave room for
-the previous refresh's source timestamps in the bounded queue.
-The serial log reports free internal heap, largest block, heap low-water mark
-and free PSRAM while each TLS connection is alive. Compare these readings with
-the separate request durations on a physical board before considering
-concurrent requests. These readings do not establish peak overlap safety alone.
+startup timing. Clock and display start/end pairs are recorded normally.
+The first source marker encodes clock source and fetch mode. The legacy
+12-record FIFO can evict clock and display pairs after an intervening updater
+and boot. The final three source markers survive that sequence, matching the
+daily-1.2 retention behavior. Successful wake registration is omitted to leave
+room for the source trace. Wake registration failures are still recorded.
+
+Transit runs in a bounded 12 KiB FreeRTOS task while weather runs on the
+Arduino task. The caller waits for both before using their results or disabling
+Wi-Fi. The task is only started with at least 120 KiB of free internal heap,
+a 48 KiB largest block and 48 KiB free PSRAM. Task creation failure also uses
+sequential fetching. These admission limits are conservative starting values
+and require physical validation. DNS is resolved separately for each provider
+and TLS still verifies the original hostname and certificate.
+
+For a physical comparison, build once with
+`--build-property compiler.cpp.extra_flags=-DDAILY_PARALLEL_FETCH=0` and once
+with the default setting. On the same board and network, compare repeated
+button refreshes and cold starts. Record the mode, per-source and startup
+durations, TLS heap and largest block, heap low-water mark, free PSRAM, task
+stack high-water marks and any failures. The heap low-water mark is cumulative
+since boot, so compare fresh boots as well. Serial readings and admission
+checks do not by themselves establish peak overlap safety. Install the updated
+manager to decode the new timing markers.
 
 Build with `make DailyDashboard` using the root board and partition settings.
 Run `make test-daily-dashboard` with C++11 and ArduinoJson 6.21.5. Set
