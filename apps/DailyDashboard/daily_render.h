@@ -77,21 +77,39 @@ inline void dailyQuote(int64_t now) {
   if (*phrase.attribution) dailyFitted(206, y - 3, phrase.attribution, 43, 342, 1);
 }
 
-inline void renderDailyForecast(const DailySettings& settings, const DailyWeather* weather,
-                                DailySource view, int64_t now, int battery) {
+// Both screens use the same local date and update text in the top header.
+inline void renderDailyHeader(int64_t now, int64_t updated, int battery, bool forecast) {
   char text[80];
-  dailyFitted(29, 42, settings.location.name, 105, 400, 0, true);
-  if (weather && view != DailySource::Unavailable) {
-    dailyStamp(text, sizeof text, weather->snapshot.fetched, view == DailySource::Saved ? "Saved" : "Updated");
-    dailyFitted(839, 38, text, 48, 260, 2);
-  } else dailyFitted(839, 38, "Weather unavailable", 48, 260, 2);
-  epd_draw_rect(850, 20, 25, 16, 0, page); epd_fill_rect(875, 25, 3, 6, 0, page);
+  if (weatherClockValid(now)) {
+    WeatherDate d = weatherLocalDate(now);
+    if (updated) {
+      WeatherDate u = weatherLocalDate(updated);
+      snprintf(text, sizeof text, "%s, %d %s · Updated %02d:%02d",
+               weatherWeekdayName(weatherWeekday(weatherLocalDay(now))), d.day, weatherMonth(d.month), u.hour, u.minute);
+    } else snprintf(text, sizeof text, "%s, %d %s", weatherWeekdayName(weatherWeekday(weatherLocalDay(now))), d.day, weatherMonth(d.month));
+  } else strcpy(text, "Clock unavailable");
+  dailyFitted(29, 39, text, 54, 700);
+  // Leave extra space before the percentage on the forecast screen.
+  int iconX = forecast ? 850 : 866;
+  epd_draw_rect(iconX, 20, 25, 16, 0, page); epd_fill_rect(iconX + 25, 25, 3, 6, 0, page);
   if (battery >= 0 && battery <= 100) {
-    if (battery) epd_fill_rect(853, 23, max(1, 19*battery/100), 10, 0, page);
+    if (battery) epd_fill_rect(iconX + 3, 23, max(1, 19*battery/100), 10, 0, page);
     snprintf(text, sizeof text, "%d%%", battery);
   } else strcpy(text, "--");
-  dailyFitted(934, 36, text, 43, 48, 2);
-  dailyRule(28, 82, 905, 0);
+  dailyFitted(934, 36, text, 43, forecast ? 48 : 42, 2);
+  dailyRule(26, 48, 908, 0);
+}
+
+inline void renderDailyForecast(const DailySettings& settings, const DailyWeather* weather,
+                                DailySource view, int64_t now, int battery, int64_t updated) {
+  char text[80];
+  renderDailyHeader(now, updated, battery, true);
+  dailyFitted(29, 76, settings.location.name, 55, 400, 0, true);
+  if (weather && view == DailySource::Saved) {
+    dailyStamp(text, sizeof text, weather->snapshot.fetched, "Saved");
+    dailyFitted(934, 76, text, 42, 221, 2);
+  }
+  dailyRule(28, 88, 905);
   dailyRule(28, 303, 905);
   for (int col = 1; col < 5; ++col) {
     int x = 28 + col * 905 / 5;
@@ -126,27 +144,18 @@ inline void renderDailyForecast(const DailySettings& settings, const DailyWeathe
 inline void renderDaily(const DailySettings& settings, const DailyTransit* transit, DailySource transitView,
                         const WeatherSnapshot* weather, DailySource weatherView, int64_t now, int battery,
                         int screen = 0, const DailyWeather* forecast = nullptr) {
-  if (screen == 1) { renderDailyForecast(settings, forecast, weatherView, now, battery); return; }
   char text[80], a[24], b[24];
   int64_t updated = 0;
   if (transit && transitView == DailySource::Fresh) updated = transit->fetched;
   if (weather && weatherView == DailySource::Fresh && weather->fetched > updated) updated = weather->fetched;
-  if (weatherClockValid(now)) {
-    WeatherDate d = weatherLocalDate(now);
-    if (updated) {
-      WeatherDate u = weatherLocalDate(updated);
-      snprintf(text, sizeof text, "%s, %d %s · Updated %02d:%02d",
-               weatherWeekdayName(weatherWeekday(weatherLocalDay(now))), d.day, weatherMonth(d.month), u.hour, u.minute);
-    } else snprintf(text, sizeof text, "%s, %d %s", weatherWeekdayName(weatherWeekday(weatherLocalDay(now))), d.day, weatherMonth(d.month));
-  } else strcpy(text, "Clock unavailable");
-  dailyFitted(29, 39, text, 54, 700);
-  epd_draw_rect(866, 20, 25, 16, 0, page); epd_fill_rect(891, 25, 3, 6, 0, page);
-  if (battery >= 0 && battery <= 100) {
-    if (battery) epd_fill_rect(869, 23, max(1, 19*battery/100), 10, 0, page);
-    snprintf(text, sizeof text, "%d%%", battery);
-  } else strcpy(text, "--");
-  dailyFitted(934, 36, text, 43, 42, 2);
-  dailyRule(26, 48, 908, 0);
+  if (screen == 1) {
+    // A cached switch still shows the original update beside today's date.
+    // The location row identifies saved weather separately.
+    if (transit && transitView != DailySource::Unavailable && transit->fetched > updated) updated = transit->fetched;
+    if (weather && weatherView != DailySource::Unavailable && weather->fetched > updated) updated = weather->fetched;
+    renderDailyForecast(settings, forecast, weatherView, now, battery, updated); return;
+  }
+  renderDailyHeader(now, updated, battery, false);
   dailyVertical(411, 66, 449, 0);
   dailyRule(26, 118, 359);
   dailyRule(26, 375, 359, 0);

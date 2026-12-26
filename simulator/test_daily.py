@@ -132,6 +132,20 @@ class DailyTests(unittest.TestCase):
         pixels = daily_sample.draw(ctypes.CDLL(str(DLL)), data, screen=1)
         for y in range(18, 40):
             self.assertEqual(pixels[y*960+880:y*960+885], b"\xff"*5)
+
+    @unittest.skipUnless(DLL.exists(), "Build the native renderer with python simulator/build.py")
+    def test_forecast_header_matches_daily_date_and_update(self):
+        lib = ctypes.CDLL(str(DLL))
+        data = copy.deepcopy(daily_sample.DEFAULT)
+        main_page = daily_sample.draw(lib, data)
+        forecast = daily_sample.draw(lib, data, screen=1)
+        cached = daily_sample.draw(lib, data, "Saved", "Saved", screen=1)
+        no_sources = daily_sample.draw(lib, data, "Unavailable", "Unavailable", screen=1)
+        for y in range(48):
+            start = y * 960
+            self.assertEqual(main_page[start:start+840], forecast[start:start+840])
+            self.assertEqual(main_page[start:start+840], cached[start:start+840])
+        self.assertNotEqual(forecast[:48*960], no_sources[:48*960])
     @unittest.skipUnless(DLL.exists(), "Build the native renderer with python simulator/build.py")
     def test_independent_sources_and_edge_layouts(self):
         lib = ctypes.CDLL(str(DLL))
