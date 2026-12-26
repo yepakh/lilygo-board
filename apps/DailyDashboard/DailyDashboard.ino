@@ -20,6 +20,8 @@ DailySettings settings = defaultDailySettings();
 RTC_DATA_ATTR int64_t wakeTarget = 0;
 RTC_DATA_ATTR int wakeKind = 0;
 RTC_DATA_ATTR int screenIndex = 0;
+RTC_DATA_ATTR int shownScreenIndex = 0;
+RTC_DATA_ATTR bool allocationRetried = false;
 int64_t lastDay = -1;
 DailySchedule pending{false, 0, weatherClockRetrySeconds};
 bool pageShown = false;
@@ -216,6 +218,7 @@ void setup() {
   bool timer = cause == ESP_SLEEP_WAKEUP_TIMER;
   DailyWakePlan plan = dailyWakePlan(timer, wakeKind, now, wakeTarget, lastDay);
   bool scheduled = plan == DailyWakePlan::Scheduled;
+  if (!timer || scheduled) allocationRetried = false;
   if (scheduled) {
     lastDay = weatherLocalDay(wakeTarget);
     dailyPrefs.putLong64("lastDay", lastDay);
@@ -246,7 +249,10 @@ void setup() {
     sleepDaily(true, switchOnly); return;
   }
   page = (uint8_t*)ps_malloc(W*H/2); strip = (uint8_t*)ps_malloc(W*stripHeight/2);
-  if (!page || !strip) { sleepDaily(true, switchOnly); return; }
+  if (!page || !strip) {
+    bool retry = dailyRetryAllocation(allocationRetried, screenIndex, shownScreenIndex);
+    sleepDaily(retry, switchOnly); return;
+  }
   memset(page, 255, W*H/2); epd_init(); pinMode(0, INPUT_PULLUP);
   // After timeout or failure, restore the dashboard using saved settings
   // and caches before entering sleep.
@@ -312,6 +318,10 @@ void setup() {
               haveWeather ? &weather.snapshot : nullptr, updatedWeather ? DailySource::Fresh : DailySource::Saved,
               now, battery, screenIndex, haveWeather ? &weather : nullptr);
   showPage();
+  if (pageShown) {
+    shownScreenIndex = screenIndex;
+    allocationRetried = false;
+  }
   diagnosticRecord(DiagnosticType::AppReady, pageShown ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error,
                    pageShown ? DiagnosticCode::None : DiagnosticCode::Timeout);
   sleepDaily(!pageShown, switchOnly);

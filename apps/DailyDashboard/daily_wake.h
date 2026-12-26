@@ -25,3 +25,14 @@ inline DailyWakePlan dailyWakePlan(bool timer, int kind, int64_t now, int64_t ta
     return DailyWakePlan::Sleep;
   return DailyWakePlan::Refresh;
 }
+
+// Keep the retry flag in RTC memory. After one short retry, restore the last
+// displayed screen and wait for a user action or the normal scheduled wake.
+inline bool dailyRetryAllocation(bool& retried, int& selected, int shown) {
+  if (!retried) {
+    retried = true;
+    return true;
+  }
+  selected = shown;
+  return false;
+}

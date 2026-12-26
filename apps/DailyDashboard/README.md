@@ -33,6 +33,10 @@ to the current date as days pass. The new cache is written only after a
 successful response.
 After a successful refresh, older firmware cannot read the larger cache on
 downgrade. Its offline weather remains unavailable until it refreshes online.
+If display memory allocation fails, the board retries once after 30 seconds.
+After a second failure it restores the last displayed screen and waits for a
+button press or the normal scheduled wake. With an invalid clock, it uses the
+clock recovery interval.
 
 After connecting to Wi-Fi, the board requests UTC time from the configured
 Firmware Manager with a 300 ms deadline for a valid RTC or 900 ms for an

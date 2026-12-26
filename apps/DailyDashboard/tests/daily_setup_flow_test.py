@@ -32,7 +32,10 @@ class DailySetupFlowTests(unittest.TestCase):
         self.assertIn("screenIndex, haveWeather ? &weather : nullptr", SETUP)
         self.assertLess(SETUP.index("loadDailyWeather(weather)"), SETUP.index("renderDaily("))
         self.assertLess(SETUP.index("renderDaily("), SETUP.index("showPage();"))
-        self.assertIn("if (!page || !strip) { sleepDaily(true, switchOnly); return; }", SETUP)
+        self.assertIn("dailyRetryAllocation(allocationRetried, screenIndex, shownScreenIndex)", SETUP)
+        self.assertIn("sleepDaily(retry, switchOnly);", SETUP)
+        self.assertIn("if (!timer || scheduled) allocationRetried = false;", SETUP)
+        self.assertIn("shownScreenIndex = screenIndex;", SETUP)
         self.assertIn("sleepDaily(true, switchOnly);", SETUP)
         self.assertIn("bool switchOnly = plan == DailyWakePlan::CachedRedraw;", SETUP)
 
