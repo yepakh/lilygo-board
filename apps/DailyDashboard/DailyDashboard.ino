@@ -12,6 +12,7 @@
 #include "daily_parallel.h"
 #include "daily_diagnostics.h"
 #include "daily_buttons.h"
+#include "daily_wake.h"
 
 Preferences sharedPrefs, dailyPrefs;
 ConnectionSettings connection{};
@@ -19,7 +20,6 @@ DailySettings settings = defaultDailySettings();
 RTC_DATA_ATTR int64_t wakeTarget = 0;
 RTC_DATA_ATTR int wakeKind = 0;
 RTC_DATA_ATTR int screenIndex = 0;
-enum { WakeScheduled = 1, WakeRecovery, WakeRelease, WakeRefresh };
 int64_t lastDay = -1;
 DailySchedule pending{false, 0, weatherClockRetrySeconds};
 bool pageShown = false;
@@ -167,7 +167,7 @@ void sleepDailyTouch() {
   Wire.end();
 }
 
-void sleepDaily(bool retryDisplay = false) {
+void sleepDaily(bool retryDisplay = false, bool cachedOnly = false) {
   unsigned long start = millis();
   while ((!digitalRead(0) || !digitalRead(BUTTON_1)) && millis() - start < 500) delay(10);
   uint64_t pins = (digitalRead(0) ? 1ULL : 0) | (digitalRead(BUTTON_1) ? 1ULL << BUTTON_1 : 0);
@@ -182,8 +182,7 @@ void sleepDaily(bool retryDisplay = false) {
     [](uint64_t mask) { return esp_sleep_enable_ext1_wakeup(mask, ESP_EXT1_WAKEUP_ANY_LOW) == ESP_OK; },
     [](uint64_t sec) { return esp_sleep_enable_timer_wakeup(sec * 1000000ULL) == ESP_OK; },
     [&](const WeatherWakeRegistration& registration) {
-      wakeKind = !registration.timer ? 0 : retryDisplay ? WakeRefresh : registration.retry ? WakeRelease
-               : pending.clockValid ? WakeScheduled : WakeRecovery;
+      wakeKind = dailySleepWakeKind(registration.timer, retryDisplay, cachedOnly, registration.retry, pending.clockValid);
       if (!registration.healthy())
         diagnosticRecord(DiagnosticType::Stage, DiagnosticOutcome::Error, DiagnosticCode::Unavailable);
       dailyDetails.flush([](DiagnosticDetail detail, DiagnosticOutcome outcome, uint32_t elapsed, uint32_t wall) {
@@ -215,20 +214,19 @@ void setup() {
   lastDay = dailyPrefs.getLong64("lastDay", -1);
   int64_t now = time(nullptr);
   bool timer = cause == ESP_SLEEP_WAKEUP_TIMER;
-  bool scheduled = timer && (wakeKind == WakeScheduled || wakeKind == WakeRelease || wakeKind == WakeRefresh)
-      && dailyScheduledWake(now, wakeTarget, lastDay);
+  DailyWakePlan plan = dailyWakePlan(timer, wakeKind, now, wakeTarget, lastDay);
+  bool scheduled = plan == DailyWakePlan::Scheduled;
   if (scheduled) {
     lastDay = weatherLocalDay(wakeTarget);
     dailyPrefs.putLong64("lastDay", lastDay);
   }
   pending = dailySchedule(now, settings.refreshMinute, lastDay);
-  if (timer && !scheduled && (wakeKind == WakeRelease
-      || (wakeKind == WakeScheduled && weatherClockValid(now) && wakeTarget > now))) {
+  if (plan == DailyWakePlan::Sleep) {
     sleepDaily(); return;
   }
   if (action == DailyButtonAction::Unknown) { sleepDaily(); return; }
   bool middleSetup = false;
-  bool switchOnly = false;
+  bool switchOnly = plan == DailyWakePlan::CachedRedraw;
   if (action == DailyButtonAction::NextScreen) {
     // GPIO0 is also the display strobe. Check for a hold before initializing
     // the panel, and wait for release before opening setup.
@@ -245,10 +243,10 @@ void setup() {
     }
   }
   if (!weatherWaitForBoot([]() { return millis(); }, []() { return digitalRead(0) != LOW; }, []() { delay(10); })) {
-    sleepDaily(true); return;
+    sleepDaily(true, switchOnly); return;
   }
   page = (uint8_t*)ps_malloc(W*H/2); strip = (uint8_t*)ps_malloc(W*stripHeight/2);
-  if (!page || !strip) { sleepDaily(); return; }
+  if (!page || !strip) { sleepDaily(true, switchOnly); return; }
   memset(page, 255, W*H/2); epd_init(); pinMode(0, INPUT_PULLUP);
   // After timeout or failure, restore the dashboard using saved settings
   // and caches before entering sleep.
@@ -316,7 +314,7 @@ void setup() {
   showPage();
   diagnosticRecord(DiagnosticType::AppReady, pageShown ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error,
                    pageShown ? DiagnosticCode::None : DiagnosticCode::Timeout);
-  sleepDaily(!pageShown);
+  sleepDaily(!pageShown, switchOnly);
 }
 
 void loop() { delay(1000); }

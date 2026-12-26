@@ -85,9 +85,9 @@ inline void renderDailyForecast(const DailySettings& settings, const DailyWeathe
     dailyStamp(text, sizeof text, weather->snapshot.fetched, view == DailySource::Saved ? "Saved" : "Updated");
     dailyFitted(839, 38, text, 48, 260, 2);
   } else dailyFitted(839, 38, "Weather unavailable", 48, 260, 2);
-  epd_draw_rect(866, 20, 25, 16, 0, page); epd_fill_rect(891, 25, 3, 6, 0, page);
+  epd_draw_rect(850, 20, 25, 16, 0, page); epd_fill_rect(875, 25, 3, 6, 0, page);
   if (battery >= 0 && battery <= 100) {
-    if (battery) epd_fill_rect(869, 23, max(1, 19*battery/100), 10, 0, page);
+    if (battery) epd_fill_rect(853, 23, max(1, 19*battery/100), 10, 0, page);
     snprintf(text, sizeof text, "%d%%", battery);
   } else strcpy(text, "--");
   dailyFitted(934, 36, text, 43, 48, 2);

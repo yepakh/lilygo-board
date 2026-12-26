@@ -1,6 +1,7 @@
 """Synthetic daily dashboard input for the shared native renderer."""
 import copy
 import ctypes
+import json
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -56,6 +57,8 @@ def validate(data: dict) -> dict:
     for row in forecast:
         if not isinstance(row, dict) or any(k not in row for k in ("date", "high", "low", "rain", "code")):
             raise ValueError("Incomplete forecast day")
+        if type(row["date"]) is not int or not 10000000 <= row["date"] <= 99999999:
+            raise ValueError("Forecast date must be an eight-digit integer")
         try:
             day = datetime.strptime(str(row["date"]), "%Y%m%d").date()
         except (ValueError, TypeError) as exc:
@@ -115,6 +118,12 @@ def draw(lib, data, transit_view="Fresh", weather_view="Fresh", screen=0):
 def load():
     path = Path(__file__).parent / DEFAULT_FILE
     if path.exists():
-        import json
         return validate(json.loads(path.read_text(encoding="utf-8")))
     return copy.deepcopy(DEFAULT)
+
+
+def save_sample(path: Path, data: dict):
+    """Validate the entire sample before replacing the editor's saved file."""
+    validate(data)
+    encoded = json.dumps(data, indent=2, ensure_ascii=False)
+    path.write_text(encoded, encoding="utf-8")

@@ -1,6 +1,8 @@
 import copy
 import ctypes
+import json
 from pathlib import Path
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -22,7 +24,7 @@ class DailyTests(unittest.TestCase):
         board.press("BOOT")
         board.release("BOOT")
         self.assertEqual(board.daily_screen, 1)
-        board.refresh.assert_called_once()
+        board.refresh.assert_called_once_with(cached_only=True)
         board.root.after.assert_called_once()
         board.root.after_cancel.assert_called_once()
         board.press("GPIO21")
@@ -35,6 +37,40 @@ class DailyTests(unittest.TestCase):
         board.release("BOOT")
         self.assertEqual(board.daily_screen, 1)
         self.assertEqual(board.refresh.call_count, 2)
+
+    def test_boot_uses_saved_views_until_a_normal_refresh(self):
+        board = main.BoardSimulator.__new__(main.BoardSimulator)
+        board.app, board.daily_screen = "Daily", 0
+        board.root, board.status, board.show_grayscale = Mock(), Mock(), Mock()
+        board.lib, board.daily_data = None, daily_sample.DEFAULT
+        board.transit_view = SimpleNamespace(get=lambda: "Fresh")
+        board.daily_weather_view = SimpleNamespace(get=lambda: "Fresh")
+        board.offline = SimpleNamespace(get=lambda: False)
+        with patch.object(daily_sample, "draw", return_value=b"") as draw:
+            for screen in (1, 0):
+                board.press("BOOT")
+                board.release("BOOT")
+                self.assertEqual(draw.call_args.args[2:4], ("Saved", "Saved"))
+                self.assertEqual(draw.call_args.kwargs["screen"], screen)
+            board.release("GPIO21")
+            self.assertEqual(draw.call_args.args[2:4], ("Fresh", "Fresh"))
+            board.daily_weather_view = SimpleNamespace(get=lambda: "Unavailable")
+            board.press("BOOT")
+            board.release("BOOT")
+            self.assertEqual(draw.call_args.args[2:4], ("Saved", "Unavailable"))
+
+    def test_invalid_forecast_dates_leave_saved_sample_usable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "daily.json"
+            daily_sample.save_sample(path, daily_sample.DEFAULT)
+            original = path.read_bytes()
+            for date in ("20261220", 2026122, 20260231, True):
+                data = copy.deepcopy(daily_sample.DEFAULT)
+                data["forecast"][0]["date"] = date
+                with self.assertRaises(ValueError):
+                    daily_sample.save_sample(path, data)
+                self.assertEqual(path.read_bytes(), original)
+                daily_sample.validate(json.loads(path.read_text(encoding="utf-8")))
 
     @unittest.skipUnless(DLL.exists(), "Build the native renderer with python simulator/build.py")
     def test_daily_refresh_passes_full_grayscale_image_to_tk(self):
@@ -88,6 +124,14 @@ class DailyTests(unittest.TestCase):
                 self.assertEqual(pixels[y*960:y*960+15], b"\xff"*15)
                 self.assertEqual(pixels[y*960+945:(y+1)*960], b"\xff"*15)
             self.assertEqual(pixels[520*960:], b"\xff"*(20*960))
+
+    @unittest.skipUnless(DLL.exists(), "Build the native renderer with python simulator/build.py")
+    def test_full_battery_has_space_after_icon(self):
+        data = copy.deepcopy(daily_sample.DEFAULT)
+        data["weather"]["battery"] = 100
+        pixels = daily_sample.draw(ctypes.CDLL(str(DLL)), data, screen=1)
+        for y in range(18, 40):
+            self.assertEqual(pixels[y*960+880:y*960+885], b"\xff"*5)
     @unittest.skipUnless(DLL.exists(), "Build the native renderer with python simulator/build.py")
     def test_independent_sources_and_edge_layouts(self):
         lib = ctypes.CDLL(str(DLL))

@@ -164,11 +164,11 @@ class BoardSimulator:
                                 ints(hours), ints(dates), ints(days))
         self.show_pixels(ptr)
 
-    def refresh(self):
+    def refresh(self, cached_only=False):
         try:
             if self.app == "Daily":
                 views = [self.transit_view.get(), self.daily_weather_view.get()]
-                if self.offline.get():
+                if self.offline.get() or cached_only:
                     views = ["Saved" if view == "Fresh" else view for view in views]
                 self.show_grayscale(daily_sample.draw(self.lib, self.daily_data, *views,
                                                        screen=self.daily_screen))
@@ -201,7 +201,7 @@ class BoardSimulator:
             self.root.after_cancel(self.timer)
             if not self.held:
                 self.daily_screen = 1 - self.daily_screen
-                self.refresh()
+                self.refresh(cached_only=True)
             self.status.set(self.sleep_status())
             return
         if name == "GPIO21":
@@ -225,12 +225,13 @@ class BoardSimulator:
             try:
                 value=json.loads(text.get("1.0", "end"))
                 if daily:
-                    daily_sample.validate(value)
+                    daily_sample.save_sample(HERE / daily_sample.DEFAULT_FILE, value)
                 elif weather:
                     weather_sample.validate(value)
+                    WEATHER_DATA.write_text(json.dumps(value, indent=2, ensure_ascii=False), encoding="utf-8")
                 else:
                     validate_sample_data(value)
-                (HERE / daily_sample.DEFAULT_FILE if daily else WEATHER_DATA if weather else DATA).write_text(json.dumps(value, indent=2, ensure_ascii=False), encoding="utf-8")
+                    DATA.write_text(json.dumps(value, indent=2, ensure_ascii=False), encoding="utf-8")
                 if daily: self.daily_data = value
                 elif weather: self.weather_data = value
                 else: self.data = value

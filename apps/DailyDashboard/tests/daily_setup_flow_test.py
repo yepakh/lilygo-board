@@ -21,7 +21,7 @@ class DailySetupFlowTests(unittest.TestCase):
         self.assertNotRegex(before_render, r"\bsleepDaily\b|\breturn\s*;")
         self.assertRegex(before, r"if\s*\(\s*middleSetup\s*\|\|\s*\(!switchOnly\s*&&\s*!connection\.ssid\[0\]\)\s*\)\s*$")
         self.assertIn("showPage();", after_render)
-        self.assertIn("sleepDaily(!pageShown);", after_render)
+        self.assertIn("sleepDaily(!pageShown, switchOnly);", after_render)
 
     def test_short_middle_press_retains_screen_without_setup(self):
         middle = SETUP.split("if (action == DailyButtonAction::NextScreen)", 1)[1]
@@ -32,6 +32,9 @@ class DailySetupFlowTests(unittest.TestCase):
         self.assertIn("screenIndex, haveWeather ? &weather : nullptr", SETUP)
         self.assertLess(SETUP.index("loadDailyWeather(weather)"), SETUP.index("renderDaily("))
         self.assertLess(SETUP.index("renderDaily("), SETUP.index("showPage();"))
+        self.assertIn("if (!page || !strip) { sleepDaily(true, switchOnly); return; }", SETUP)
+        self.assertIn("sleepDaily(true, switchOnly);", SETUP)
+        self.assertIn("bool switchOnly = plan == DailyWakePlan::CachedRedraw;", SETUP)
 
     def test_saved_and_exit_restart(self):
         configure = SOURCE.split("void configureDailyBoard() {", 1)[1].split("void sleepDailyTouch()", 1)[0]
