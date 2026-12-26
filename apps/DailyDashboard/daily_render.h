@@ -2,6 +2,7 @@
 #include <LilyGoWeatherRender.h>
 #include "daily_model.h"
 #include "daily_schedule.h"
+#include "daily_weather.h"
 
 inline void dailyRule(int x, int y, int width, uint8_t gray = 0xBB) {
   epd_fill_rect(x, y, width, 1, gray, page);
@@ -76,10 +77,56 @@ inline void dailyQuote(int64_t now) {
   if (*phrase.attribution) dailyFitted(206, y - 3, phrase.attribution, 43, 342, 1);
 }
 
+inline void renderDailyForecast(const DailySettings& settings, const DailyWeather* weather,
+                                DailySource view, int64_t now, int battery) {
+  char text[80];
+  dailyFitted(29, 42, settings.location.name, 105, 400, 0, true);
+  if (weather && view != DailySource::Unavailable) {
+    dailyStamp(text, sizeof text, weather->snapshot.fetched, view == DailySource::Saved ? "Saved" : "Updated");
+    dailyFitted(839, 38, text, 48, 260, 2);
+  } else dailyFitted(839, 38, "Weather unavailable", 48, 260, 2);
+  epd_draw_rect(866, 20, 25, 16, 0, page); epd_fill_rect(891, 25, 3, 6, 0, page);
+  if (battery >= 0 && battery <= 100) {
+    if (battery) epd_fill_rect(869, 23, max(1, 19*battery/100), 10, 0, page);
+    snprintf(text, sizeof text, "%d%%", battery);
+  } else strcpy(text, "--");
+  dailyFitted(934, 36, text, 43, 48, 2);
+  dailyRule(28, 82, 905, 0);
+  dailyRule(28, 303, 905);
+  for (int col = 1; col < 5; ++col) {
+    int x = 28 + col * 905 / 5;
+    dailyVertical(x, 101, 194);
+    dailyVertical(x, 321, 189);
+  }
+  static const char* weekdays[] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
+  bool clockValid = weatherClockValid(now);
+  for (int i = 0; i < dailyForecastDays; ++i) {
+    int col = i % 5, row = i / 5, x = 28 + (2*col + 1)*905/10, y = row*215;
+    int64_t day = clockValid ? weatherLocalDay(now) + i : 0;
+    if (clockValid) {
+      WeatherDate d = weatherUtcDate(day * daySeconds);
+      snprintf(text, sizeof text, "%s %d", weekdays[weatherWeekday(day)], d.day);
+    } else strcpy(text, "--");
+    dailyFitted(x, 116 + y, text, 64, 158, 1, true);
+    const WeatherDay* forecast = weather && view != DailySource::Unavailable && clockValid
+        ? dailyForecastFor(*weather, dailyDateKey(day)) : nullptr;
+    if (!forecast) {
+      dailyFitted(x, 192 + y, "Unavailable", 51, 154, 1);
+      continue;
+    }
+    drawWeatherIcon(x, 165 + y, 155, forecast->code);
+    weatherPair(text, sizeof text, forecast->high, forecast->low);
+    dailyFitted(x, 246 + y, text, 77, 160, 1, true);
+    char rain[16]; weatherPercent(rain, sizeof rain, forecast->precipitation);
+    snprintf(text, sizeof text, "%s precip.", rain);
+    dailyFitted(x, 279 + y, text, 52, 160, 1);
+  }
+}
+
 inline void renderDaily(const DailySettings& settings, const DailyTransit* transit, DailySource transitView,
                         const WeatherSnapshot* weather, DailySource weatherView, int64_t now, int battery,
-                        int screen = 0) {
-  (void)screen; // One page today. Future screens can be selected here.
+                        int screen = 0, const DailyWeather* forecast = nullptr) {
+  if (screen == 1) { renderDailyForecast(settings, forecast, weatherView, now, battery); return; }
   char text[80], a[24], b[24];
   int64_t updated = 0;
   if (transit && transitView == DailySource::Fresh) updated = transit->fetched;

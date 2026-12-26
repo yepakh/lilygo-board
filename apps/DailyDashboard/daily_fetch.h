@@ -1,16 +1,16 @@
 #pragma once
 #include "daily_transit.h"
-#include <LilyGoWeatherParse.h>
+#include "daily_weather_parse.h"
 #include "daily_http.h"
 
-inline bool fetchDailyWeather(const WeatherLocation& location, WeatherSnapshot& result) {
+inline bool fetchDailyWeather(const WeatherLocation& location, DailyWeather& result) {
   char request[768];
   int n = snprintf(request, sizeof request,
     "GET /v1/forecast?latitude=%.6f&longitude=%.6f"
     "&current=temperature_2m,apparent_temperature,weather_code,is_day"
     "&hourly=temperature_2m,precipitation_probability,weather_code,is_day"
     "&daily=temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,precipitation_probability_max,weather_code"
-    "&timezone=Europe%%2FBerlin&timeformat=unixtime&forecast_days=7 HTTP/1.1\r\n"
+    "&timezone=Europe%%2FBerlin&timeformat=unixtime&forecast_days=10 HTTP/1.1\r\n"
     "Host: api.open-meteo.com\r\nUser-Agent: LilyGo-DailyDashboard/1.0\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
     location.latitude, location.longitude);
   if (n <= 0 || size_t(n) >= sizeof request) return false;
@@ -19,7 +19,7 @@ inline bool fetchDailyWeather(const WeatherLocation& location, WeatherSnapshot& 
   filter["current"] = true; filter["hourly"] = true; filter["daily"] = true;
   DynamicJsonDocument data(32768);
   return dailyRequest("api.open-meteo.com", request, WeatherHeaders::maxBody, data, filter)
-    && parseWeather(data.as<JsonObjectConst>(), time(nullptr), result);
+    && parseDailyWeather(data.as<JsonObjectConst>(), time(nullptr), result);
 }
 
 inline bool fetchDailyTransit(const DailySettings& settings, DailyTransit& result) {

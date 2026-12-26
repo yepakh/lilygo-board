@@ -4,9 +4,10 @@ The board shows six scheduled departures for one stop, platform and line,
 compact Open-Meteo weather, and a built-in daily phrase. Nonzero signed
 departure offsets are snapshots from the last VVO response. Facing the screen,
 the left button (GPIO21) refreshes both sources. A short press of the middle
-button (BOOT/GPIO0) cycles the screen index without refreshing. There is one
-screen today, so the image stays unchanged. Hold the middle button for two
+button (BOOT/GPIO0) switches between the main screen and the ten-day forecast
+using saved data without a network request. Hold the middle button for two
 seconds and release it to open Wi-Fi setup. The right button (RST) resets the board.
+Manual and scheduled refreshes retain the selected screen.
 
 The Firmware Manager template supplies the stop ID, platform, exact line,
 weather label and coordinates, and a Berlin-local `HH:MM` refresh time.
@@ -23,6 +24,13 @@ Saved data retains its original update time, including a valid empty transit
 response. A failed clock sync retries after six hours. The first occurrence of a
 repeated Berlin time is used in autumn. A skipped spring time runs at the first
 available local minute.
+
+The forecast shows today and the next nine Berlin dates in two rows of five.
+It uses the same location and update as the main weather view. Older five-day
+weather caches remain readable. Dates absent from a saved cache appear as
+Unavailable until a successful weather refresh. Saved forecasts are matched
+to the current date as days pass. The new cache is written only after a
+successful response.
 
 After connecting to Wi-Fi, the board requests UTC time from the configured
 Firmware Manager with a 300 ms deadline for a valid RTC or 900 ms for an
@@ -74,6 +82,7 @@ Run `make test-daily-dashboard` with C++11 and ArduinoJson 6.21.5. Set
 `python -m unittest discover -s simulator -p "test_*.py"` for renderer checks.
 Regenerate the manifest preview with
 `python simulator/export_daily.py apps/DailyDashboard/assets/preview.png`.
+Use `--screen forecast` to export the ten-day screen.
 
 The 366 phrases are embedded in firmware. The four attributed quotations
 include their source links in `daily_phrases.h`. Selection uses the Berlin

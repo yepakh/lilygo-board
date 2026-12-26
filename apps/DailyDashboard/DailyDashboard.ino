@@ -88,18 +88,17 @@ void loadDailySettings() {
   restoreDailySettings(store, saved.c_str(), record.c_str(), settings);
 }
 
-bool loadDailyWeather(WeatherSnapshot& snapshot) {
-  WeatherCache cache{};
-  if (dailyPrefs.getBytesLength("weather") != sizeof cache
-      || dailyPrefs.getBytes("weather", &cache, sizeof cache) != sizeof cache
-      || !validWeatherCache(cache, settings.location, time(nullptr))) return false;
-  snapshot = cache.snapshot;
-  return true;
+bool loadDailyWeather(DailyWeather& weather) {
+  uint8_t bytes[sizeof(DailyWeatherCache)];
+  size_t size = dailyPrefs.getBytesLength("weather");
+  return (size == sizeof(DailyWeatherCache) || size == sizeof(WeatherCache))
+      && dailyPrefs.getBytes("weather", bytes, size) == size
+      && decodeDailyWeather(bytes, size, settings.location, time(nullptr), weather);
 }
-void saveDailyWeather(const WeatherSnapshot& snapshot) {
-  WeatherCache cache{};
-  cache.version = weatherCacheVersion; cache.location = settings.location; cache.snapshot = snapshot;
-  cache.checksum = weatherChecksum(&cache, offsetof(WeatherCache, checksum));
+void saveDailyWeather(const DailyWeather& weather) {
+  DailyWeatherCache cache{};
+  cache.version = dailyWeatherVersion; cache.location = settings.location; cache.weather = weather;
+  cache.checksum = weatherChecksum(&cache, offsetof(DailyWeatherCache, checksum));
   if (dailyPrefs.putBytes("weather", &cache, sizeof cache) != sizeof cache)
     diagnosticRecord(DiagnosticType::Stage, DiagnosticOutcome::Error, DiagnosticCode::Storage);
 }
@@ -229,6 +228,7 @@ void setup() {
   }
   if (action == DailyButtonAction::Unknown) { sleepDaily(); return; }
   bool middleSetup = false;
+  bool switchOnly = false;
   if (action == DailyButtonAction::NextScreen) {
     // GPIO0 is also the display strobe. Check for a hold before initializing
     // the panel, and wait for release before opening setup.
@@ -236,12 +236,13 @@ void setup() {
     while (!digitalRead(0) && millis() - held < 2000) delay(10);
     if (digitalRead(0)) {
       screenIndex = dailyNextScreen(screenIndex);
-      sleepDaily(); return;
+      switchOnly = true;
+    } else {
+      if (!weatherWaitForBoot([]() { return millis(); }, []() { return digitalRead(0) != LOW; }, []() { delay(10); })) {
+        sleepDaily(); return;
+      }
+      middleSetup = true;
     }
-    if (!weatherWaitForBoot([]() { return millis(); }, []() { return digitalRead(0) != LOW; }, []() { delay(10); })) {
-      sleepDaily(); return;
-    }
-    middleSetup = true;
   }
   if (!weatherWaitForBoot([]() { return millis(); }, []() { return digitalRead(0) != LOW; }, []() { delay(10); })) {
     sleepDaily(true); return;
@@ -251,50 +252,53 @@ void setup() {
   memset(page, 255, W*H/2); epd_init(); pinMode(0, INPUT_PULLUP);
   // After timeout or failure, restore the dashboard using saved settings
   // and caches before entering sleep.
-  if (middleSetup || !connection.ssid[0]) configureDailyBoard();
+  if (middleSetup || (!switchOnly && !connection.ssid[0])) configureDailyBoard();
 
-  WeatherSnapshot weather{}, freshWeather{};
+  // Keep the larger ten-day snapshots off the Arduino task's limited stack.
+  static DailyWeather weather{}, freshWeather{};
   DailyTransit transit{}, freshTransit{};
   bool updatedWeather = false, updatedTransit = false;
-  diagnosticRecord(DiagnosticType::WifiStart);
-  if (connection.ssid[0]) {
-    WiFi.mode(WIFI_STA); WiFi.begin(connection.ssid, connection.password);
-    unsigned long start = millis();
-    while (WiFi.status() != WL_CONNECTED && millis() - start < 12000) delay(50);
-    bool connected = WiFi.status() == WL_CONNECTED;
-    diagnosticRecord(DiagnosticType::WifiEnd, connected ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error,
-                     connected ? DiagnosticCode::None : DiagnosticCode::Network);
-    if (connected) {
-      diagnosticFlush(connection.url);
-      DailyClockSource source = syncDailyClock();
-      if (source == DailyClockSource::Unavailable)
-        captureDailyDetail(DiagnosticDetail::ClockNtpEnd, DiagnosticOutcome::Error);
-      if (source != DailyClockSource::Unavailable) {
-        auto result = dailyRefreshSources(
-          []() { return millis(); },
-          [&]() { return fetchDailyTransit(settings, freshTransit); },
-          [&]() { return fetchDailyWeather(settings.location, freshWeather); },
-          DailyParallelRunner{},
-          [source](DailyRefreshStep step, bool ok, uint32_t elapsed, bool parallel) {
-            if (step != DailyRefreshStep::WeatherStart) {
-              DiagnosticDetail detail = step == DailyRefreshStep::TransitStart ? dailySourceStartDetail(source, parallel)
-                  : step == DailyRefreshStep::TransitEnd ? DiagnosticDetail::TransitEnd : DiagnosticDetail::WeatherEnd;
-              captureDailyDetailAt(detail, step == DailyRefreshStep::TransitStart ? DiagnosticOutcome::None :
-                                   ok ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error, elapsed);
-            }
-          });
-        Serial.printf("Daily Arduino task stack high-water=%u\n", unsigned(uxTaskGetStackHighWaterMark(nullptr)));
-        updatedTransit = result.transit; updatedWeather = result.weather;
+  if (!switchOnly) {
+    diagnosticRecord(DiagnosticType::WifiStart);
+    if (connection.ssid[0]) {
+      WiFi.mode(WIFI_STA); WiFi.begin(connection.ssid, connection.password);
+      unsigned long start = millis();
+      while (WiFi.status() != WL_CONNECTED && millis() - start < 12000) delay(50);
+      bool connected = WiFi.status() == WL_CONNECTED;
+      diagnosticRecord(DiagnosticType::WifiEnd, connected ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error,
+                       connected ? DiagnosticCode::None : DiagnosticCode::Network);
+      if (connected) {
+        diagnosticFlush(connection.url);
+        DailyClockSource source = syncDailyClock();
+        if (source == DailyClockSource::Unavailable)
+          captureDailyDetail(DiagnosticDetail::ClockNtpEnd, DiagnosticOutcome::Error);
+        if (source != DailyClockSource::Unavailable) {
+          auto result = dailyRefreshSources(
+            []() { return millis(); },
+            [&]() { return fetchDailyTransit(settings, freshTransit); },
+            [&]() { return fetchDailyWeather(settings.location, freshWeather); },
+            DailyParallelRunner{},
+            [source](DailyRefreshStep step, bool ok, uint32_t elapsed, bool parallel) {
+              if (step != DailyRefreshStep::WeatherStart) {
+                DiagnosticDetail detail = step == DailyRefreshStep::TransitStart ? dailySourceStartDetail(source, parallel)
+                    : step == DailyRefreshStep::TransitEnd ? DiagnosticDetail::TransitEnd : DiagnosticDetail::WeatherEnd;
+                captureDailyDetailAt(detail, step == DailyRefreshStep::TransitStart ? DiagnosticOutcome::None :
+                                     ok ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error, elapsed);
+              }
+            });
+          Serial.printf("Daily Arduino task stack high-water=%u\n", unsigned(uxTaskGetStackHighWaterMark(nullptr)));
+          updatedTransit = result.transit; updatedWeather = result.weather;
+        }
+        // Retry the background upload if the first attempt has already ended.
+        diagnosticFlush(connection.url);
       }
-      // Retry the background upload if the first attempt has already ended.
-      diagnosticFlush(connection.url);
-    }
-    WiFi.mode(WIFI_OFF);
-  } else diagnosticRecord(DiagnosticType::WifiEnd, DiagnosticOutcome::Error, DiagnosticCode::Unavailable);
+      WiFi.mode(WIFI_OFF);
+    } else diagnosticRecord(DiagnosticType::WifiEnd, DiagnosticOutcome::Error, DiagnosticCode::Unavailable);
+  }
   // Validate caches after clock synchronization, especially on cold startup.
   bool haveWeather = loadDailyWeather(weather), haveTransit = loadDailyTransit(transit);
   haveWeather = dailyUseSnapshot(haveWeather, updatedWeather, weather, freshWeather,
-                                 [](const WeatherSnapshot& value) { saveDailyWeather(value); });
+                                 [](const DailyWeather& value) { saveDailyWeather(value); });
   haveTransit = dailyUseSnapshot(haveTransit, updatedTransit, transit, freshTransit,
                                  [](const DailyTransit& value) { saveDailyTransit(value); });
   // A clock correction may have crossed midnight during the requests.
@@ -307,8 +311,8 @@ void setup() {
   int battery = mv < 2800 ? -1 : constrain((mv - 3300)/9, 0, 100);
   memset(page, 255, W*H/2);
   renderDaily(settings, haveTransit ? &transit : nullptr, updatedTransit ? DailySource::Fresh : DailySource::Saved,
-              haveWeather ? &weather : nullptr, updatedWeather ? DailySource::Fresh : DailySource::Saved,
-              now, battery, screenIndex);
+              haveWeather ? &weather.snapshot : nullptr, updatedWeather ? DailySource::Fresh : DailySource::Saved,
+              now, battery, screenIndex, haveWeather ? &weather : nullptr);
   showPage();
   diagnosticRecord(DiagnosticType::AppReady, pageShown ? DiagnosticOutcome::Ok : DiagnosticOutcome::Error,
                    pageShown ? DiagnosticCode::None : DiagnosticCode::Timeout);

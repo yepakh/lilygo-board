@@ -29,6 +29,7 @@ def renderer_needs_build():
                repo / "libraries/LilyGoDashboard/src/LilyGoWeatherModel.h",
                repo / "libraries/LilyGoDashboard/src/LilyGoBusPolicy.h",
                repo / "apps/DailyDashboard/daily_render.h", repo / "apps/DailyDashboard/daily_model.h",
+                 repo / "apps/DailyDashboard/daily_weather.h",
                repo / "apps/DailyDashboard/daily_schedule.h", repo / "apps/DailyDashboard/daily_phrases.h")
     return any(path.exists() and path.stat().st_mtime > dll.stat().st_mtime for path in sources)
 
@@ -86,6 +87,7 @@ class BoardSimulator:
         self.offline = tk.BooleanVar(value=False)
         self.weather_view = tk.StringVar(value="Fresh")
         self.daily_data = daily_sample.load()
+        self.daily_screen = 0
         self.transit_view = tk.StringVar(value="Fresh")
         self.daily_weather_view = tk.StringVar(value="Fresh")
         self.app_choice = tk.StringVar(value=self.app)
@@ -168,7 +170,8 @@ class BoardSimulator:
                 views = [self.transit_view.get(), self.daily_weather_view.get()]
                 if self.offline.get():
                     views = ["Saved" if view == "Fresh" else view for view in views]
-                self.show_grayscale(daily_sample.draw(self.lib, self.daily_data, *views))
+                self.show_grayscale(daily_sample.draw(self.lib, self.daily_data, *views,
+                                                       screen=self.daily_screen))
                 return
             if self.app == "Weather":
                 self.refresh_weather()
@@ -197,7 +200,8 @@ class BoardSimulator:
         if self.app == "Daily" and name == "BOOT":
             self.root.after_cancel(self.timer)
             if not self.held:
-                self.daily_screen = 0  # Daily currently has one screen.
+                self.daily_screen = 1 - self.daily_screen
+                self.refresh()
             self.status.set(self.sleep_status())
             return
         if name == "GPIO21":
@@ -205,7 +209,9 @@ class BoardSimulator:
                 self.root.after_cancel(self.timer)
                 if self.held: return
                 if self.app == "Transit": self.stop ^= 1
-        elif name == "RESET": self.stop = 0
+        elif name == "RESET":
+            self.stop = 0
+            self.daily_screen = 0
         self.refresh()
         self.status.set(self.sleep_status())
     def edit(self):

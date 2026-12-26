@@ -19,15 +19,19 @@ class DailySetupFlowTests(unittest.TestCase):
         self.assertTrue(render)
         # Value-returning callbacks do not exit setup().
         self.assertNotRegex(before_render, r"\bsleepDaily\b|\breturn\s*;")
-        self.assertRegex(before, r"if\s*\(\s*middleSetup\s*\|\|\s*!connection\.ssid\[0\]\s*\)\s*$")
+        self.assertRegex(before, r"if\s*\(\s*middleSetup\s*\|\|\s*\(!switchOnly\s*&&\s*!connection\.ssid\[0\]\)\s*\)\s*$")
         self.assertIn("showPage();", after_render)
         self.assertIn("sleepDaily(!pageShown);", after_render)
 
     def test_short_middle_press_retains_screen_without_setup(self):
         middle = SETUP.split("if (action == DailyButtonAction::NextScreen)", 1)[1]
         short = middle.split("if (!weatherWaitForBoot", 1)[0]
-        self.assertRegex(short, r"screenIndex\s*=\s*dailyNextScreen\(screenIndex\);\s*sleepDaily\(\);\s*return;")
+        self.assertRegex(short, r"screenIndex\s*=\s*dailyNextScreen\(screenIndex\);\s*switchOnly\s*=\s*true;")
         self.assertNotIn("configureDailyBoard", short)
+        self.assertRegex(SETUP, r"if\s*\(!switchOnly\)\s*\{\s*diagnosticRecord\(DiagnosticType::WifiStart\)")
+        self.assertIn("screenIndex, haveWeather ? &weather : nullptr", SETUP)
+        self.assertLess(SETUP.index("loadDailyWeather(weather)"), SETUP.index("renderDaily("))
+        self.assertLess(SETUP.index("renderDaily("), SETUP.index("showPage();"))
 
     def test_saved_and_exit_restart(self):
         configure = SOURCE.split("void configureDailyBoard() {", 1)[1].split("void sleepDailyTouch()", 1)[0]

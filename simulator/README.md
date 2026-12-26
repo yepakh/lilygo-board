@@ -17,13 +17,16 @@ Start Daily directly with `python simulator/main.py --daily`. Select Fresh,
 Saved or Unavailable independently for transit and weather. Wi-Fi offline
 shows saved data where available. Edit sample data to test fewer departures,
 long names and extreme temperatures. GPIO21 refreshes Daily. A short BOOT
-press retains the single screen. Holding BOOT shows the Wi-Fi setup behavior in
+press switches between the main screen and the cached ten-day forecast.
+Holding BOOT shows the Wi-Fi setup behavior in
 the simulator. The desktop
 does not perform network requests or enter deep sleep.
 
 Generate the Daily preview with
 `python simulator/export_daily.py apps/DailyDashboard/assets/preview.png`.
 Use `--transit Saved` or `--weather Unavailable` to export other states.
+Use `--screen forecast` to export the ten-day screen. The optional
+`forecast` sample array supports missing dates and older sample files.
 
 Generate the manifest preview from the same renderer with
 `python simulator/export_weather.py apps/WeatherDashboard/assets/preview.png`.

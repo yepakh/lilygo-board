@@ -28,6 +28,9 @@ An observed occurrence recorded by a board during a boot session.
 **Daily Dashboard**:
 A board view combining prioritized bus departures, weather and a daily kind word.
 
+**Daily forecast**:
+The Daily Dashboard screen showing weather for the current Berlin day and the next nine days.
+
 **Daily phrase**:
 A short encouraging message selected for the local calendar day.
 

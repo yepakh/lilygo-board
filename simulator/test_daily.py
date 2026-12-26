@@ -12,20 +12,29 @@ DLL = Path(__file__).resolve().parent / "dashboard.dll"
 
 
 class DailyTests(unittest.TestCase):
-    def test_physical_buttons_do_not_refresh_on_middle_press(self):
+    def test_middle_switches_cached_screen_and_left_keeps_selection(self):
         board = main.BoardSimulator.__new__(main.BoardSimulator)
         board.app = "Daily"
         board.root = Mock()
         board.status = Mock()
         board.refresh = Mock()
+        board.daily_screen = 0
         board.press("BOOT")
         board.release("BOOT")
-        board.refresh.assert_not_called()
+        self.assertEqual(board.daily_screen, 1)
+        board.refresh.assert_called_once()
         board.root.after.assert_called_once()
         board.root.after_cancel.assert_called_once()
         board.press("GPIO21")
         board.release("GPIO21")
-        board.refresh.assert_called_once()
+        self.assertEqual(board.daily_screen, 1)
+        self.assertEqual(board.refresh.call_count, 2)
+        board.press("BOOT")
+        board.hold = Mock()
+        board.held = True
+        board.release("BOOT")
+        self.assertEqual(board.daily_screen, 1)
+        self.assertEqual(board.refresh.call_count, 2)
 
     @unittest.skipUnless(DLL.exists(), "Build the native renderer with python simulator/build.py")
     def test_daily_refresh_passes_full_grayscale_image_to_tk(self):
@@ -33,6 +42,7 @@ class DailyTests(unittest.TestCase):
         board.app = "Daily"
         board.lib = ctypes.CDLL(str(DLL))
         board.daily_data = copy.deepcopy(daily_sample.DEFAULT)
+        board.daily_screen = 0
         board.transit_view = SimpleNamespace(get=lambda: "Fresh")
         board.daily_weather_view = SimpleNamespace(get=lambda: "Fresh")
         board.offline = SimpleNamespace(get=lambda: False)
@@ -54,7 +64,30 @@ class DailyTests(unittest.TestCase):
         data["departures"][0]["delta"] = True
         with self.assertRaises(ValueError):
             daily_sample.validate(data)
+        data = copy.deepcopy(daily_sample.DEFAULT)
+        data["forecast"][1]["date"] = data["forecast"][0]["date"]
+        with self.assertRaises(ValueError):
+            daily_sample.validate(data)
 
+    @unittest.skipUnless(DLL.exists(), "Build the native renderer with python simulator/build.py")
+    def test_forecast_uses_real_renderer_and_handles_missing_days(self):
+        lib = ctypes.CDLL(str(DLL))
+        data = copy.deepcopy(daily_sample.DEFAULT)
+        main_page = daily_sample.draw(lib, data)
+        forecast = daily_sample.draw(lib, data, screen=1)
+        saved = daily_sample.draw(lib, data, weather_view="Saved", screen=1)
+        data["forecast"] = data["forecast"][:6]
+        partial = daily_sample.draw(lib, data, weather_view="Saved", screen=1)
+        missing = daily_sample.draw(lib, data, weather_view="Unavailable", screen=1)
+        self.assertNotEqual(main_page, forecast)
+        self.assertNotEqual(forecast, saved)
+        self.assertNotEqual(saved, partial)
+        self.assertNotEqual(partial, missing)
+        for pixels in (forecast, saved, partial, missing):
+            for y in range(540):
+                self.assertEqual(pixels[y*960:y*960+15], b"\xff"*15)
+                self.assertEqual(pixels[y*960+945:(y+1)*960], b"\xff"*15)
+            self.assertEqual(pixels[520*960:], b"\xff"*(20*960))
     @unittest.skipUnless(DLL.exists(), "Build the native renderer with python simulator/build.py")
     def test_independent_sources_and_edge_layouts(self):
         lib = ctypes.CDLL(str(DLL))
