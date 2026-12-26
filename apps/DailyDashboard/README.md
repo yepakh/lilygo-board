@@ -27,8 +27,8 @@ available local minute.
 
 The forecast shows today and the next nine Berlin dates in two rows of five.
 Its top header follows the main screen's date and update layout, with the
-location below it. Same-day source times appear in the header, with separate
-transit and weather times when they differ. Cached sources are marked Saved.
+location below it. The main header shows the latest same-day update time.
+Mixed source states identify the cached source by name. Cached sources are marked Saved.
 Older sources retain their dated stamps below the header. The adjacent update
 time appears only for updates on the current Berlin day.
 It uses the same location and update as the main weather view. Older five-day

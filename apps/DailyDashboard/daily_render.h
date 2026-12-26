@@ -105,17 +105,14 @@ inline void renderDailyHeader(int64_t now, const DailyHeaderTime& header, int ba
     WeatherDate d = weatherLocalDate(now);
     int n = snprintf(text, sizeof text, "%s, %d %s", weatherWeekdayName(weatherWeekday(weatherLocalDay(now))),
                      d.day, weatherMonth(d.month));
-    if (n > 0 && size_t(n) < sizeof text && header.transit && header.weather
-        && (!dailySameMinute(header.transit, header.weather) || header.transitSaved != header.weatherSaved)) {
-      WeatherDate t = weatherLocalDate(header.transit), w = weatherLocalDate(header.weather);
-      snprintf(text + n, sizeof text - n, " · Transit %02d:%02d%s · Weather %02d:%02d%s%s",
-               t.hour, t.minute, header.transitSaved && !header.weatherSaved ? " (Saved)" : "",
-               w.hour, w.minute, header.weatherSaved && !header.transitSaved ? " (Saved)" : "",
-               header.transitSaved && header.weatherSaved ? " · Saved" : "");
-    } else if (n > 0 && size_t(n) < sizeof text && (header.transit || header.weather)) {
-      WeatherDate u = weatherLocalDate(header.transit ? header.transit : header.weather);
-      snprintf(text + n, sizeof text - n, " · Updated %02d:%02d%s", u.hour, u.minute,
-               header.transitSaved || header.weatherSaved ? " · Saved" : "");
+    if (n > 0 && size_t(n) < sizeof text && (header.transit || header.weather)) {
+      int64_t latest = header.transit > header.weather ? header.transit : header.weather;
+      WeatherDate u = weatherLocalDate(latest);
+      const char* status = header.transitSaved && header.weatherSaved ? " · Saved"
+          : header.transitSaved && header.weather ? " · Transit saved"
+          : header.weatherSaved && header.transit ? " · Weather saved"
+          : header.transitSaved || header.weatherSaved ? " · Saved" : "";
+      snprintf(text + n, sizeof text - n, " · Updated %02d:%02d%s", u.hour, u.minute, status);
     }
   } else strcpy(text, "Clock unavailable");
   dailyFitted(29, 39, text, 54, 700);

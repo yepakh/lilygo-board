@@ -162,6 +162,11 @@ class DailyTests(unittest.TestCase):
         same["transit_fetched"] = same["weather"]["fetched"]
         together = daily_sample.draw(lib, same, "Saved", "Saved")
         # The default has transit at 07:00 and weather at 06:00.
+        # Moving the older source earlier leaves the latest header time unchanged.
+        older_weather = copy.deepcopy(data)
+        older_weather["weather"]["fetched"] -= 3600
+        older = daily_sample.draw(lib, older_weather, "Saved", "Saved")
+        self.assertEqual(separate[:48*960], older[:48*960])
         self.assertNotEqual(separate[:48*960], together[:48*960])
         self.assertEqual(separate[48*960:], together[48*960:])
         # Yesterday's weather keeps a dated Saved stamp below the header.
