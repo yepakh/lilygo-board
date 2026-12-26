@@ -137,6 +137,7 @@ class DailyTests(unittest.TestCase):
     def test_forecast_header_matches_daily_date_and_update(self):
         lib = ctypes.CDLL(str(DLL))
         data = copy.deepcopy(daily_sample.DEFAULT)
+        data["transit_fetched"] = data["weather"]["fetched"]
         main_page = daily_sample.draw(lib, data)
         forecast = daily_sample.draw(lib, data, screen=1)
         cached = daily_sample.draw(lib, data, "Saved", "Saved", screen=1)
@@ -146,6 +147,26 @@ class DailyTests(unittest.TestCase):
             self.assertEqual(main_page[start:start+840], forecast[start:start+840])
             self.assertEqual(main_page[start:start+840], cached[start:start+840])
         self.assertNotEqual(forecast[:48*960], no_sources[:48*960])
+
+    @unittest.skipUnless(DLL.exists(), "Build the native renderer with python simulator/build.py")
+    def test_forecast_does_not_show_yesterdays_time_beside_today(self):
+        lib = ctypes.CDLL(str(DLL))
+        data = copy.deepcopy(daily_sample.DEFAULT)
+        # 07:00 Berlin on 20 December to 00:01 Berlin on 21 December.
+        data["now"] += 17 * 3600 + 60
+        missing = daily_sample.draw(lib, data, "Unavailable", "Unavailable", screen=1)
+        for view in ("Saved", "Fresh"):
+            pixels = daily_sample.draw(lib, data, "Unavailable", view, screen=1)
+            for y in range(48):
+                start = y * 960
+                self.assertEqual(pixels[start:start+840], missing[start:start+840])
+        # A newer transit update must not make yesterday's weather look fresh.
+        with_transit = daily_sample.draw(lib, data, "Fresh", "Saved", screen=1)
+        for y in range(48):
+            start = y * 960
+            self.assertEqual(with_transit[start:start+840], missing[start:start+840])
+        saved = daily_sample.draw(lib, data, "Unavailable", "Saved", screen=1)
+        self.assertNotEqual(saved[48*960:88*960], missing[48*960:88*960])
     @unittest.skipUnless(DLL.exists(), "Build the native renderer with python simulator/build.py")
     def test_independent_sources_and_edge_layouts(self):
         lib = ctypes.CDLL(str(DLL))

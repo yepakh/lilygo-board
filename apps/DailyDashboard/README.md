@@ -28,6 +28,7 @@ available local minute.
 The forecast shows today and the next nine Berlin dates in two rows of five.
 Its top header follows the main screen's date and update layout, with the
 location below it. Saved weather retains its timestamp on the location row.
+The adjacent update time appears only for updates on the current Berlin day.
 It uses the same location and update as the main weather view. Older five-day
 weather caches remain readable. Dates absent from a saved cache appear as
 Unavailable until a successful weather refresh. Saved forecasts are matched

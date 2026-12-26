@@ -149,11 +149,12 @@ inline void renderDaily(const DailySettings& settings, const DailyTransit* trans
   if (transit && transitView == DailySource::Fresh) updated = transit->fetched;
   if (weather && weatherView == DailySource::Fresh && weather->fetched > updated) updated = weather->fetched;
   if (screen == 1) {
-    // A cached switch still shows the original update beside today's date.
-    // The location row identifies saved weather separately.
-    if (transit && transitView != DailySource::Unavailable && transit->fetched > updated) updated = transit->fetched;
-    if (weather && weatherView != DailySource::Unavailable && weather->fetched > updated) updated = weather->fetched;
-    renderDailyForecast(settings, forecast, weatherView, now, battery, updated); return;
+    // The forecast header describes the weather snapshot. Older snapshots
+    // retain their dated Saved timestamp on the location row.
+    int64_t forecastUpdated = weather && weatherView != DailySource::Unavailable ? weather->fetched : 0;
+    if (!weatherClockValid(now) || !weatherClockValid(forecastUpdated)
+        || weatherLocalDay(forecastUpdated) != weatherLocalDay(now)) forecastUpdated = 0;
+    renderDailyForecast(settings, forecast, weatherView, now, battery, forecastUpdated); return;
   }
   renderDailyHeader(now, updated, battery, false);
   dailyVertical(411, 66, 449, 0);
