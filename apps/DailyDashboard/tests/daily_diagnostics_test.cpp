@@ -139,6 +139,10 @@ static void verifyParallelTrace(bool oldUpdater, bool parallel) {
   assert(start && transit && weather);
 }
 int main() {
+  assert(dailyClockDetail(DailyClockSource::Manager) == DiagnosticDetail::ClockManagerEnd);
+  assert(dailyClockDetail(DailyClockSource::Rtc) == DiagnosticDetail::ClockRtc);
+  assert(dailyClockDetail(DailyClockSource::Ntp) == DiagnosticDetail::ClockNtpEnd);
+  assert(diagnosticDetailCode(DiagnosticDetail::WeatherOnlyStart) == DiagnosticCode::Verification);
   assert(diagnosticDetailCode(dailySourceStartDetail(DailyClockSource::Manager, true)) == DiagnosticCode::None);
   assert(diagnosticDetailCode(dailySourceStartDetail(DailyClockSource::Rtc, true)) == DiagnosticCode::Storage);
   assert(diagnosticDetailCode(dailySourceStartDetail(DailyClockSource::Ntp, true)) == DiagnosticCode::Timeout);

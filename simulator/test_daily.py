@@ -147,8 +147,19 @@ class DailyTests(unittest.TestCase):
         data["now"] += 17 * 3600 + 60
         fresh = daily_sample.draw(lib, data, "Fresh", "Fresh", screen=1)
         missing = daily_sample.draw(lib, data, "Unavailable", "Unavailable", screen=1)
-        self.assertEqual(fresh[:48*960], missing[:48*960])
-        self.assertNotEqual(fresh[48*960:], missing[48*960:])
+        self.assertEqual(fresh, missing)
+
+    @unittest.skipUnless(DLL.exists(), "Build the native renderer with python simulator/build.py")
+    def test_weather_before_midnight_is_not_today_after_transit_finishes(self):
+        lib = ctypes.CDLL(str(DLL))
+        data = copy.deepcopy(daily_sample.DEFAULT)
+        data["now"] += 17 * 3600 + 60
+        data["transit_fetched"] = data["now"]
+        late_weather = daily_sample.draw(lib, data, "Fresh", "Fresh")
+        unavailable_weather = daily_sample.draw(lib, data, "Fresh", "Unavailable")
+        no_transit = daily_sample.draw(lib, data, "Unavailable", "Unavailable")
+        self.assertEqual(late_weather, unavailable_weather)
+        self.assertNotEqual(late_weather, no_transit)
 
     @unittest.skipUnless(DLL.exists(), "Build the native renderer with python simulator/build.py")
     def test_independent_sources_and_edge_layouts(self):

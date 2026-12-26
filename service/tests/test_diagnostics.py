@@ -180,6 +180,18 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertEqual(summary['transit_ms']['count'], 0)
         self.assertEqual(diagnostics.display_event({**rows[0], 'app_version': 'daily-1.3'})['type'], 'stage')
 
+    def test_daily_forecast_records_clock_source_without_transit(self):
+        for code, source in [('invalid', 'manager'), ('storage', 'rtc'), ('timeout', 'ntp')]:
+            with self.subTest(source=source):
+                rows = [event(i, app='other', app_version='daily-1.4', type='stage',
+                              elapsed_ms=elapsed, outcome=outcome, code=detail)
+                        for i, (elapsed, outcome, detail) in enumerate([
+                            (50, 'ok', code), (100, 'none', 'verification'), (350, 'ok', 'http')])]
+                result = diagnostics.summary(rows)
+                self.assertEqual(result['clock_sources'][source], 1)
+                self.assertEqual(result['transit_ms']['count'], 0)
+                self.assertEqual(result['weather_ms'], {'count': 1, 'average': 250})
+
     def test_daily_14_main_keeps_parallel_and_sequential_source_timings(self):
         for code in ('none', 'storage', 'timeout', 'other', 'network', 'http'):
             with self.subTest(code=code):

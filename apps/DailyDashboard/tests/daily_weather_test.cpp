@@ -40,6 +40,27 @@ static void forecastParsing() {
   DailyWeather mainResult{};
   assert(parseDailyMainWeather(mainDoc.as<JsonObjectConst>(), now, mainResult));
   assert(mainResult.snapshot.high == 10 && mainResult.snapshot.hours[0].temperature == 3);
+  // A response generated before the hour changes still has twelve future slots.
+  JsonObject mainHourly = mainDoc["hourly"].as<JsonObject>();
+  assert(mainHourly["time"].as<JsonArray>().add(now + 13 * 3600));
+  for (const char* name : {"temperature_2m", "precipitation_probability", "weather_code", "is_day"})
+    assert(mainHourly[name].as<JsonArray>().add(!strcmp(name, "is_day") ? 1 : 2));
+  assert(parseDailyMainWeather(mainDoc.as<JsonObjectConst>(), now + 3601, mainResult));
+  assert(mainResult.snapshot.hours[0].time == now + 7200);
+  assert(mainResult.snapshot.hours[11].time == now + 13 * 3600);
+  // Both Berlin DST transitions retain twelve future UTC-hour slots.
+  for (int64_t start : {weatherCivilDays(2026, 3, 29) * daySeconds,
+                        weatherCivilDays(2026, 10, 25) * daySeconds}) {
+    DynamicJsonDocument dst(mainDoc);
+    int offset = weatherBerlinOffset(start);
+    dst["utc_offset_seconds"] = offset;
+    JsonArray hours = dst["hourly"]["time"].as<JsonArray>();
+    for (size_t i = 0; i < hours.size(); ++i) hours[i] = start + int64_t(i) * 3600;
+    dst["daily"]["time"][0] = weatherLocalDay(start) * daySeconds - offset;
+    assert(parseDailyMainWeather(dst.as<JsonObjectConst>(), start + 3601, mainResult));
+    assert(mainResult.snapshot.hours[0].time == start + 7200);
+    assert(mainResult.snapshot.hours[11].time == start + 13 * 3600);
+  }
   assert(!parseDailyWeather(mainDoc.as<JsonObjectConst>(), now, mainResult));
   doc.remove("current"); doc.remove("hourly");
   assert(parseDailyWeather(doc.as<JsonObjectConst>(), now, result));
@@ -53,6 +74,11 @@ static void forecastParsing() {
 int main() {
   forecastParsing();
   const int64_t now = 1797746400;
+  const int64_t midnight = weatherLocalDay(now) * daySeconds - weatherBerlinOffset(now);
+  assert(dailyFreshOnDay(midnight - 2, midnight - 1));
+  assert(!dailyFreshOnDay(midnight - 1, midnight + 1));
+  assert(!dailyFreshOnDay(midnight + 1, midnight - 1));
+  assert(!dailyFreshOnDay(0, now));
   WeatherLocation location = defaultWeatherLocation();
   WeatherCache old{};
   old.version = weatherCacheVersion;

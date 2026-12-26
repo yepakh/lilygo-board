@@ -7,7 +7,7 @@ int main() {
   WeatherLocation location = defaultWeatherLocation();
   assert(dailyWeatherRequest(request, sizeof request, location, 0));
   assert(strstr(request, "&current=") && strstr(request, "&hourly=") && strstr(request, "&daily="));
-  assert(strstr(request, "forecast_hours=13") && strstr(request, "forecast_days=1 ") == nullptr);
+  assert(strstr(request, "forecast_hours=14") && strstr(request, "forecast_days=1&"));
   assert(!strstr(request, "forecast_days=10"));
   assert(dailyWeatherRequest(request, sizeof request, location, 1));
   assert(!strstr(request, "&current=") && !strstr(request, "&hourly="));

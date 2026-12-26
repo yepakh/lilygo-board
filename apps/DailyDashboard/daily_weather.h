@@ -3,6 +3,12 @@
 
 constexpr int dailyForecastDays = 10;
 
+// A response can finish before another source crosses Berlin midnight.
+inline bool dailyFreshOnDay(int64_t fetched, int64_t now) {
+  return weatherClockValid(fetched) && weatherClockValid(now) && fetched <= now
+      && weatherLocalDay(fetched) == weatherLocalDay(now);
+}
+
 // Keep the existing hourly and current weather representation for the main
 // screen. Forecast dates include today and are independent of its hourly slots.
 struct DailyWeather {

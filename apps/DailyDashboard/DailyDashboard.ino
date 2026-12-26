@@ -243,6 +243,8 @@ void setup() {
           captureDailyDetail(DiagnosticDetail::ClockNtpEnd, DiagnosticOutcome::Error);
         if (source != DailyClockSource::Unavailable) {
           if (screenIndex == 1) {
+            // Forecast has no transit marker to carry the clock source.
+            captureDailyDetail(dailyClockDetail(source), DiagnosticOutcome::Ok);
             updatedWeather = dailyRefreshWeatherOnly(
               []() { return millis(); },
               [&]() { return fetchDailyWeather(settings.location, 1, freshWeather); },
@@ -276,8 +278,9 @@ void setup() {
     } else diagnosticRecord(DiagnosticType::WifiEnd, DiagnosticOutcome::Error, DiagnosticCode::Unavailable);
   }
   // A failed request never displays a previous screen's data as fresh.
-  const bool haveWeather = updatedWeather, haveTransit = updatedTransit;
   now = time(nullptr);
+  const bool haveWeather = updatedWeather && dailyFreshOnDay(freshWeather.snapshot.fetched, now);
+  const bool haveTransit = updatedTransit && dailyFreshOnDay(freshTransit.fetched, now);
   int mv = 0;
   for (int i = 0; i < 16; ++i) mv += analogReadMilliVolts(BATT_PIN);
   mv /= 8;

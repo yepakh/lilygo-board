@@ -21,6 +21,7 @@ inline bool fetchDailyWeather(const WeatherLocation& location, int screen, Daily
 inline bool fetchDailyTransit(const DailySettings& settings, DailyTransit& result) {
   int64_t cursor = time(nullptr);
   if (!weatherClockValid(cursor)) return false;
+  const int64_t started = cursor;
   DailyTransit next{};
   for (int page = 0; page < dailyMaxPages; ++page) {
     WeatherDate d = weatherLocalDate(cursor);
@@ -42,7 +43,9 @@ inline bool fetchDailyTransit(const DailySettings& settings, DailyTransit& resul
     DailyPageResult parsed = parseDailyPage(root, settings, cursor, next);
     DailyPageAction action = dailyPageAction(parsed, next.count, root["Departures"].as<JsonArrayConst>().size(), cursor, page);
     if (action == DailyPageAction::Complete) {
-      next.fetched = time(nullptr); result = next; return true;
+      next.fetched = time(nullptr);
+      if (!dailyFreshOnDay(started, next.fetched)) return false;
+      result = next; return true;
     }
     // The provider may repeat a page or return only unrelated departures.
     // Do not loop indefinitely or claim an incomplete search is an empty result.

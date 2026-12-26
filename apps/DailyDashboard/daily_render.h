@@ -160,6 +160,13 @@ inline void renderDaily(const DailySettings& settings, const DailyTransit* trans
                         int screen = 0, const DailyWeather* forecast = nullptr) {
   char text[80], a[24], b[24];
   DailyHeaderTime header{};
+  // Reject a response that crossed midnight while another request completed.
+  if (weather && !dailyFreshOnDay(weather->fetched, now)) {
+    weather = nullptr; forecast = nullptr; weatherView = DailySource::Unavailable;
+  }
+  if (transit && !dailyFreshOnDay(transit->fetched, now)) {
+    transit = nullptr; transitView = DailySource::Unavailable;
+  }
   if (screen == 1) {
     if (weather) dailyConsiderHeader(header, weather->fetched, weatherView, now, true);
     renderDailyForecast(settings, forecast, weatherView, now, battery, header); return;
