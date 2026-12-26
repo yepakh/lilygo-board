@@ -22,6 +22,20 @@ struct ThreadRunner {
 };
 
 int main() {
+  for (bool success : {false, true}) {
+    uint32_t clock = 100;
+    int calls = 0;
+    std::vector<DailyRefreshStep> events;
+    bool result = dailyRefreshWeatherOnly([&]() { return clock++; },
+      [&]() { ++calls; return success; },
+      [&](DailyRefreshStep step, bool ok, uint32_t elapsed, bool parallel) {
+        assert(!parallel && elapsed == 100 + events.size());
+        if (step == DailyRefreshStep::WeatherEnd) assert(ok == success);
+        events.push_back(step);
+      });
+    assert(result == success && calls == 1 && events.size() == 2);
+    assert(events[0] == DailyRefreshStep::WeatherStart && events[1] == DailyRefreshStep::WeatherEnd);
+  }
   assert(!dailyParallelMemoryAvailable(119 * 1024, 48 * 1024, 64 * 1024));
   assert(!dailyParallelMemoryAvailable(120 * 1024, 47 * 1024, 64 * 1024));
   assert(!dailyParallelMemoryAvailable(120 * 1024, 48 * 1024, 47 * 1024));
@@ -64,14 +78,6 @@ int main() {
       for (size_t i = 1; i < events.size(); ++i) assert(events[i - 1].second <= events[i].second);
       assert(events[0].first == DailyRefreshStep::TransitStart ||
              events[0].first == DailyRefreshStep::WeatherStart);
-      int transit = 7, weather = 8, freshTransit = 0, freshWeather = 9, saves = 0;
-      auto save = [&](int) { ++saves; };
-      assert(dailyUseSnapshot(true, result.transit, transit, freshTransit, save));
-      assert(dailyUseSnapshot(true, result.weather, weather, freshWeather, save));
-      assert(transit == (result.transit ? 0 : 7));
-      assert(weather == (result.weather ? 9 : 8));
-      assert(saves == int(result.transit) + int(result.weather));
-      assert(!dailyUseSnapshot(false, false, transit, freshTransit, save));
     }
   }
 }

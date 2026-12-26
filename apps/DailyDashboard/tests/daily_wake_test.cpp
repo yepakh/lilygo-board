@@ -21,13 +21,12 @@ static void allocationFailures(bool cached) {
     assert(slept);
     return seconds;
   };
-  assert(dailyRetryAllocation(retried, selected, shown));
+  assert(dailyRetryAllocation(retried));
   assert(sleep(true) == 30);
   now += 30;
-  assert(dailyWakePlan(true, kind, now, target, lastDay)
-         == (cached ? DailyWakePlan::CachedRedraw : DailyWakePlan::Refresh));
-  assert(!dailyRetryAllocation(retried, selected, shown));
-  assert(selected == shown);
+  assert(dailyWakePlan(true, kind, now, target, lastDay) == DailyWakePlan::Refresh);
+  assert(!dailyRetryAllocation(retried));
+  assert(selected == 1 && shown == (cached ? 0 : 1));
   assert(sleep(false) == uint64_t(target - now));
   // Released buttons and a healthy timer must not produce another short wake.
   for (int i = 0; i < 100; ++i) {
@@ -45,14 +44,14 @@ int main() {
   allocationFailures(true);
   int64_t target = dailyRefreshTarget(weatherCivilDays(2026, 12, 21), 7 * 60);
   int64_t lastDay = weatherCivilDays(2026, 12, 20);
-  // A failed cached draw or allocation retries without fetching.
+  // Legacy cached redraw retries now fetch the selected screen.
   DailyWakeKind retry = dailySleepWakeKind(true, true, true, false, true);
   assert(retry == WakeCachedRedraw);
-  assert(dailyWakePlan(true, retry, target - 60, target, lastDay) == DailyWakePlan::CachedRedraw);
+  assert(dailyWakePlan(true, retry, target - 60, target, lastDay) == DailyWakePlan::Refresh);
   assert(dailySleepWakeKind(true, true, true, true, true) == WakeCachedRedraw);
   // A scheduled refresh due during the retry takes precedence.
   assert(dailyWakePlan(true, retry, target, target, lastDay) == DailyWakePlan::Scheduled);
-  assert(dailyWakePlan(true, retry, target, target, weatherLocalDay(target)) == DailyWakePlan::CachedRedraw);
+  assert(dailyWakePlan(true, retry, target, target, weatherLocalDay(target)) == DailyWakePlan::Refresh);
   assert(dailyWakePlan(false, retry, target, target, lastDay) == DailyWakePlan::Refresh);
   assert(dailySleepWakeKind(true, true, false, false, true) == WakeRefresh);
   assert(dailySleepWakeKind(true, false, true, true, true) == WakeRelease);

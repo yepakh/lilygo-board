@@ -2,9 +2,19 @@
 #include "daily_weather.h"
 #include <LilyGoWeatherParse.h>
 
-inline bool parseDailyWeather(JsonObjectConst root, int64_t now, DailyWeather& output) {
+inline bool parseDailyMainWeather(JsonObjectConst root, int64_t now, DailyWeather& output) {
   DailyWeather result{};
-  if (!parseWeather(root, now, result.snapshot)) return false;
+  if (!parseWeather(root, now, result.snapshot, true)) return false;
+  output = result;
+  return true;
+}
+
+inline bool parseDailyWeather(JsonObjectConst root, int64_t now, DailyWeather& output) {
+  if (!weatherClockValid(now) || !root["utc_offset_seconds"].is<int>()) return false;
+  int offset = root["utc_offset_seconds"].as<int>();
+  if (offset != 3600 && offset != 7200) return false;
+  DailyWeather result{};
+  result.snapshot.fetched = now;
   JsonObjectConst daily = root["daily"].as<JsonObjectConst>();
   const char* names[] = {"time", "temperature_2m_max", "temperature_2m_min",
                         "precipitation_probability_max", "weather_code"};
@@ -14,7 +24,6 @@ inline bool parseDailyWeather(JsonObjectConst root, int64_t now, DailyWeather& o
     if (arrays[i].isNull() || arrays[i].size() != arrays[0].size()
         || arrays[i].size() < dailyForecastDays) return false;
   }
-  int offset = root["utc_offset_seconds"].as<int>();
   int64_t today = weatherLocalDay(now);
   for (int i = 0; i < dailyForecastDays; ++i) {
     int64_t stamp;

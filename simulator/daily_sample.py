@@ -17,6 +17,13 @@ DEFAULT = {
 VIEWS = ("Fresh", "Saved", "Unavailable")
 
 
+def request_views(screen, transit, weather, offline):
+    """Simulate the selected screen's requests and their independent results."""
+    if offline:
+        return ("Unavailable", "Unavailable")
+    return (transit if screen == 0 else "Unavailable", weather)
+
+
 def forecast_rows(data):
     """Use explicit forecast rows, or migrate an older five-day sample."""
     weather = data["weather"]

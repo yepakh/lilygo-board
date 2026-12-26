@@ -29,6 +29,21 @@ static void forecastParsing() {
   assert(parseDailyWeather(doc.as<JsonObjectConst>(), now, result));
   assert(result.forecast[0].date == 20261220 && result.forecast[9].date == 20261229);
   assert(result.forecast[9].high == 19 && result.forecast[9].precipitation == 90);
+  DynamicJsonDocument mainDoc(doc);
+  JsonObject mainDaily = mainDoc["daily"].as<JsonObject>();
+  mainDaily.remove("weather_code");
+  for (const char* name : {"time", "temperature_2m_max", "temperature_2m_min", "apparent_temperature_max",
+                           "apparent_temperature_min", "precipitation_probability_max"}) {
+    JsonArray values = mainDaily[name].as<JsonArray>();
+    while (values.size() > 1) values.remove(1);
+  }
+  DailyWeather mainResult{};
+  assert(parseDailyMainWeather(mainDoc.as<JsonObjectConst>(), now, mainResult));
+  assert(mainResult.snapshot.high == 10 && mainResult.snapshot.hours[0].temperature == 3);
+  assert(!parseDailyWeather(mainDoc.as<JsonObjectConst>(), now, mainResult));
+  doc.remove("current"); doc.remove("hourly");
+  assert(parseDailyWeather(doc.as<JsonObjectConst>(), now, result));
+  assert(!parseDailyMainWeather(doc.as<JsonObjectConst>(), now, result));
   DailyWeather previous = result;
   dates.remove(9);
   assert(!parseDailyWeather(doc.as<JsonObjectConst>(), now, result));

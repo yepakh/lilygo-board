@@ -20,19 +20,19 @@ inline DailyWakePlan dailyWakePlan(bool timer, int kind, int64_t now, int64_t ta
   if (!timer) return DailyWakePlan::Refresh;
   if ((kind == WakeScheduled || kind == WakeRelease || kind == WakeRefresh || kind == WakeCachedRedraw)
       && dailyScheduledWake(now, target, lastDay)) return DailyWakePlan::Scheduled;
-  if (kind == WakeCachedRedraw) return DailyWakePlan::CachedRedraw;
+  // A retry after switching must fetch the selected screen again.
+  if (kind == WakeCachedRedraw) return DailyWakePlan::Refresh;
   if (kind == WakeRelease || (kind == WakeScheduled && weatherClockValid(now) && target > now))
     return DailyWakePlan::Sleep;
   return DailyWakePlan::Refresh;
 }
 
-// Keep the retry flag in RTC memory. After one short retry, restore the last
-// displayed screen and wait for a user action or the normal scheduled wake.
-inline bool dailyRetryAllocation(bool& retried, int& selected, int shown) {
+// After one short retry, keep the selected screen for the next user action
+// or scheduled wake. The panel retains its last image until memory is available.
+inline bool dailyRetryAllocation(bool& retried) {
   if (!retried) {
     retried = true;
     return true;
   }
-  selected = shown;
   return false;
 }

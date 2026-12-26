@@ -2,24 +2,20 @@
 #include "daily_transit.h"
 #include "daily_weather_parse.h"
 #include "daily_http.h"
+#include "daily_weather_request.h"
 
-inline bool fetchDailyWeather(const WeatherLocation& location, DailyWeather& result) {
+inline bool fetchDailyWeather(const WeatherLocation& location, int screen, DailyWeather& result) {
   char request[768];
-  int n = snprintf(request, sizeof request,
-    "GET /v1/forecast?latitude=%.6f&longitude=%.6f"
-    "&current=temperature_2m,apparent_temperature,weather_code,is_day"
-    "&hourly=temperature_2m,precipitation_probability,weather_code,is_day"
-    "&daily=temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,precipitation_probability_max,weather_code"
-    "&timezone=Europe%%2FBerlin&timeformat=unixtime&forecast_days=10 HTTP/1.1\r\n"
-    "Host: api.open-meteo.com\r\nUser-Agent: LilyGo-DailyDashboard/1.0\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
-    location.latitude, location.longitude);
-  if (n <= 0 || size_t(n) >= sizeof request) return false;
+  if (!dailyWeatherRequest(request, sizeof request, location, screen)) return false;
   StaticJsonDocument<512> filter;
   filter["utc_offset_seconds"] = true;
-  filter["current"] = true; filter["hourly"] = true; filter["daily"] = true;
-  DynamicJsonDocument data(32768);
-  return dailyRequest("api.open-meteo.com", request, WeatherHeaders::maxBody, data, filter)
-    && parseDailyWeather(data.as<JsonObjectConst>(), time(nullptr), result);
+  if (screen == 0) { filter["current"] = true; filter["hourly"] = true; }
+  filter["daily"] = true;
+  // Neither screen needs the large combined ten-day and hourly document.
+  DynamicJsonDocument data(8192);
+  if (data.capacity() == 0 || !dailyRequest("api.open-meteo.com", request, WeatherHeaders::maxBody, data, filter)) return false;
+  return screen == 0 ? parseDailyMainWeather(data.as<JsonObjectConst>(), time(nullptr), result)
+                     : parseDailyWeather(data.as<JsonObjectConst>(), time(nullptr), result);
 }
 
 inline bool fetchDailyTransit(const DailySettings& settings, DailyTransit& result) {

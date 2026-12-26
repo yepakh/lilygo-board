@@ -23,7 +23,7 @@ enum class DiagnosticWake : uint8_t { None, Button, Timer, Other };
 // the same NVS queue. The manager decodes these markers by app version.
 enum class DiagnosticDetail { TransitEnd, WeatherEnd, ClockManagerEnd, ClockRtc, ClockNtpEnd,
                               TransitStart, WeatherStart, ParallelManagerStart, ParallelRtcStart,
-                              ParallelNtpStart, SerialManagerStart, SerialRtcStart, SerialNtpStart };
+                              ParallelNtpStart, SerialManagerStart, SerialRtcStart, SerialNtpStart, WeatherOnlyStart };
 inline DiagnosticCode diagnosticDetailCode(DiagnosticDetail detail) {
   switch (detail) {
     case DiagnosticDetail::TransitEnd: return DiagnosticCode::Network;
@@ -32,6 +32,7 @@ inline DiagnosticCode diagnosticDetailCode(DiagnosticDetail detail) {
     case DiagnosticDetail::ClockRtc: return DiagnosticCode::Storage;
     case DiagnosticDetail::TransitStart: return DiagnosticCode::None;
     case DiagnosticDetail::WeatherStart: return DiagnosticCode::Other;
+    case DiagnosticDetail::WeatherOnlyStart: return DiagnosticCode::Verification;
     case DiagnosticDetail::ParallelManagerStart: return DiagnosticCode::None;
     case DiagnosticDetail::ParallelRtcStart: return DiagnosticCode::Storage;
     case DiagnosticDetail::ParallelNtpStart: return DiagnosticCode::Timeout;

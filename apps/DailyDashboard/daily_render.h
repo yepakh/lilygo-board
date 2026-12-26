@@ -79,7 +79,6 @@ inline void dailyQuote(int64_t now) {
 
 struct DailyHeaderTime {
   int64_t transit, weather;
-  bool transitSaved, weatherSaved;
 };
 
 inline bool dailySameMinute(int64_t a, int64_t b) {
@@ -88,14 +87,10 @@ inline bool dailySameMinute(int64_t a, int64_t b) {
 
 // Only a timestamp from today's Berlin date belongs beside today's date.
 inline void dailyConsiderHeader(DailyHeaderTime& header, int64_t stamp, DailySource view, int64_t now, bool weather) {
-  if (view == DailySource::Unavailable || !weatherClockValid(now) || !weatherClockValid(stamp)
+  if (view != DailySource::Fresh || !weatherClockValid(now) || !weatherClockValid(stamp)
       || weatherLocalDay(stamp) != weatherLocalDay(now)) return;
-  if (weather) { header.weather = stamp; header.weatherSaved = view == DailySource::Saved; }
-  else { header.transit = stamp; header.transitSaved = view == DailySource::Saved; }
-}
-
-inline bool dailyPanelStampNeeded(int64_t stamp, DailySource view, const DailyHeaderTime& header, bool weather) {
-  return view != DailySource::Unavailable && !dailySameMinute(stamp, weather ? header.weather : header.transit);
+  if (weather) header.weather = stamp;
+  else header.transit = stamp;
 }
 
 // Both screens use the same local date and update text in the top header.
@@ -108,11 +103,7 @@ inline void renderDailyHeader(int64_t now, const DailyHeaderTime& header, int ba
     if (n > 0 && size_t(n) < sizeof text && (header.transit || header.weather)) {
       int64_t latest = header.transit > header.weather ? header.transit : header.weather;
       WeatherDate u = weatherLocalDate(latest);
-      const char* status = header.transitSaved && header.weatherSaved ? " · Saved"
-          : header.transitSaved && header.weather ? " · Transit saved"
-          : header.weatherSaved && header.transit ? " · Weather saved"
-          : header.transitSaved || header.weatherSaved ? " · Saved" : "";
-      snprintf(text + n, sizeof text - n, " · Updated %02d:%02d%s", u.hour, u.minute, status);
+      snprintf(text + n, sizeof text - n, " · Updated %02d:%02d", u.hour, u.minute);
     }
   } else strcpy(text, "Clock unavailable");
   dailyFitted(29, 39, text, 54, 700);
@@ -132,10 +123,6 @@ inline void renderDailyForecast(const DailySettings& settings, const DailyWeathe
   char text[80];
   renderDailyHeader(now, header, battery, true);
   dailyFitted(29, 76, settings.location.name, 55, 400, 0, true);
-  if (weather && dailyPanelStampNeeded(weather->snapshot.fetched, view, header, true)) {
-    dailyStamp(text, sizeof text, weather->snapshot.fetched, view == DailySource::Saved ? "Saved" : "Updated");
-    dailyFitted(934, 76, text, 42, 221, 2);
-  }
   dailyRule(28, 88, 905);
   dailyRule(28, 303, 905);
   for (int col = 1; col < 5; ++col) {
@@ -153,7 +140,7 @@ inline void renderDailyForecast(const DailySettings& settings, const DailyWeathe
       snprintf(text, sizeof text, "%s %d", weekdays[weatherWeekday(day)], d.day);
     } else strcpy(text, "--");
     dailyFitted(x, 116 + y, text, 64, 158, 1, true);
-    const WeatherDay* forecast = weather && view != DailySource::Unavailable && clockValid
+    const WeatherDay* forecast = weather && view == DailySource::Fresh && clockValid
         ? dailyForecastFor(*weather, dailyDateKey(day)) : nullptr;
     if (!forecast) {
       dailyFitted(x, 192 + y, "Unavailable", 51, 154, 1);
@@ -189,7 +176,7 @@ inline void renderDaily(const DailySettings& settings, const DailyTransit* trans
   dailyFitted(31, 99, stop, 92, 274, 0, true);
   epd_draw_rect(320, 66, 62, 39, 0, page);
   dailyFitted(351, 96, settings.line, 76, 52, 1, true);
-  if (!transit || transitView == DailySource::Unavailable) {
+  if (!transit || transitView != DailySource::Fresh) {
     dailyFitted(206, 226, "Transit unavailable", 73, 350, 1, true);
     dailyFitted(206, 259, "Refresh with left button", 50, 350, 1);
   } else if (!transit->count) {
@@ -212,18 +199,10 @@ inline void renderDaily(const DailySettings& settings, const DailyTransit* trans
       }
     }
   }
-  if (transit && dailyPanelStampNeeded(transit->fetched, transitView, header, false)) {
-    dailyStamp(text, sizeof text, transit->fetched, transitView == DailySource::Saved ? "Saved" : "Updated");
-    dailyFitted(383, 369, text, 40, 170, 2);
-  }
   dailyQuote(now);
 
   dailyFitted(438, 93, settings.location.name, 88, 257, 0, true);
-  if (weather && dailyPanelStampNeeded(weather->fetched, weatherView, header, true)) {
-    dailyStamp(text, sizeof text, weather->fetched, weatherView == DailySource::Saved ? "Saved" : "Updated");
-    dailyFitted(934, 91, text, 42, 221, 2);
-  }
-  if (!weather || weatherView == DailySource::Unavailable) {
+  if (!weather || weatherView != DailySource::Fresh) {
     dailyFitted(685, 230, "Weather unavailable", 80, 460, 1, true);
     dailyFitted(685, 270, "Refresh with left button", 55, 460, 1);
     return;

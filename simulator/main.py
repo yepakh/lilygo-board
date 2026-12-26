@@ -124,7 +124,7 @@ class BoardSimulator:
         daily_controls = ttk.Frame(root); daily_controls.pack(pady=5)
         for title, variable in (("Transit", self.transit_view), ("Weather", self.daily_weather_view)):
             ttk.Label(daily_controls, text=title).pack(side="left", padx=3)
-            choice = ttk.Combobox(daily_controls, textvariable=variable, values=("Fresh", "Saved", "Unavailable"), state="readonly", width=12)
+            choice = ttk.Combobox(daily_controls, textvariable=variable, values=("Fresh", "Unavailable"), state="readonly", width=12)
             choice.pack(side="left", padx=4)
             choice.bind("<<ComboboxSelected>>", lambda e: self.refresh())
         ttk.Button(controls, text="Edit sample data", command=self.edit).pack(side="left")
@@ -164,12 +164,12 @@ class BoardSimulator:
                                 ints(hours), ints(dates), ints(days))
         self.show_pixels(ptr)
 
-    def refresh(self, cached_only=False):
+    def refresh(self):
         try:
             if self.app == "Daily":
-                views = [self.transit_view.get(), self.daily_weather_view.get()]
-                if self.offline.get() or cached_only:
-                    views = ["Saved" if view == "Fresh" else view for view in views]
+                # Each refresh represents a new request for the selected screen.
+                views = daily_sample.request_views(self.daily_screen, self.transit_view.get(),
+                                                   self.daily_weather_view.get(), self.offline.get())
                 self.show_grayscale(daily_sample.draw(self.lib, self.daily_data, *views,
                                                        screen=self.daily_screen))
                 return
@@ -201,7 +201,7 @@ class BoardSimulator:
             self.root.after_cancel(self.timer)
             if not self.held:
                 self.daily_screen = 1 - self.daily_screen
-                self.refresh(cached_only=True)
+                self.refresh()
             self.status.set(self.sleep_status())
             return
         if name == "GPIO21":

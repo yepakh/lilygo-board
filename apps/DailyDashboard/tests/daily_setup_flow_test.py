@@ -8,7 +8,7 @@ SETUP = SOURCE.split("void setup() {", 1)[1].split("void loop()", 1)[0]
 
 class DailySetupFlowTests(unittest.TestCase):
     def test_boot_is_the_daily_start_marker(self):
-        self.assertIn('diagnosticBegin(DiagnosticApp::Other, nullptr, "daily-1.3")', SETUP)
+        self.assertIn('diagnosticBegin(DiagnosticApp::Other, nullptr, "daily-1.4")', SETUP)
         self.assertNotIn("diagnosticRecord(DiagnosticType::AppStart)", SETUP)
         self.assertIn("diagnosticRecord(DiagnosticType::AppReady", SETUP)
 
@@ -19,25 +19,29 @@ class DailySetupFlowTests(unittest.TestCase):
         self.assertTrue(render)
         # Value-returning callbacks do not exit setup().
         self.assertNotRegex(before_render, r"\bsleepDaily\b|\breturn\s*;")
-        self.assertRegex(before, r"if\s*\(\s*middleSetup\s*\|\|\s*\(!switchOnly\s*&&\s*!connection\.ssid\[0\]\)\s*\)\s*$")
+        self.assertRegex(before, r"if\s*\(\s*middleSetup\s*\|\|\s*!connection\.ssid\[0\]\s*\)\s*$")
         self.assertIn("showPage();", after_render)
-        self.assertIn("sleepDaily(!pageShown, switchOnly);", after_render)
+        self.assertIn("sleepDaily(!pageShown);", after_render)
 
     def test_short_middle_press_retains_screen_without_setup(self):
         middle = SETUP.split("if (action == DailyButtonAction::NextScreen)", 1)[1]
         short = middle.split("if (!weatherWaitForBoot", 1)[0]
-        self.assertRegex(short, r"screenIndex\s*=\s*dailyNextScreen\(screenIndex\);\s*switchOnly\s*=\s*true;")
+        self.assertRegex(short, r"screenIndex\s*=\s*dailyNextScreen\(screenIndex\);")
         self.assertNotIn("configureDailyBoard", short)
-        self.assertRegex(SETUP, r"if\s*\(!switchOnly\)\s*\{\s*diagnosticRecord\(DiagnosticType::WifiStart\)")
-        self.assertIn("screenIndex, haveWeather ? &weather : nullptr", SETUP)
-        self.assertLess(SETUP.index("loadDailyWeather(weather)"), SETUP.index("renderDaily("))
+        self.assertIn("diagnosticRecord(DiagnosticType::WifiStart)", SETUP)
+        self.assertIn("screenIndex == 1", SETUP)
+        self.assertIn("fetchDailyWeather(settings.location, 1, freshWeather)", SETUP)
+        self.assertIn("fetchDailyWeather(settings.location, 0, freshWeather)", SETUP)
+        self.assertLess(SETUP.index("dailyRefreshWeatherOnly("), SETUP.index("renderDaily("))
+        self.assertNotIn("loadDailyWeather(", SETUP)
+        self.assertNotIn("loadDailyTransit(", SETUP)
         self.assertLess(SETUP.index("renderDaily("), SETUP.index("showPage();"))
-        self.assertIn("dailyRetryAllocation(allocationRetried, screenIndex, shownScreenIndex)", SETUP)
-        self.assertIn("sleepDaily(retry, switchOnly);", SETUP)
+        self.assertIn("dailyRetryAllocation(allocationRetried)", SETUP)
+        self.assertIn("sleepDaily(retry);", SETUP)
         self.assertIn("if (!timer || scheduled) allocationRetried = false;", SETUP)
         self.assertIn("shownScreenIndex = screenIndex;", SETUP)
-        self.assertIn("sleepDaily(true, switchOnly);", SETUP)
-        self.assertIn("bool switchOnly = plan == DailyWakePlan::CachedRedraw;", SETUP)
+        self.assertIn("sleepDaily(true);", SETUP)
+        self.assertNotIn("switchOnly", SETUP)
 
     def test_saved_and_exit_restart(self):
         configure = SOURCE.split("void configureDailyBoard() {", 1)[1].split("void sleepDailyTouch()", 1)[0]

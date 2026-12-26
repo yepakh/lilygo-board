@@ -2,12 +2,12 @@
 
 The board shows six scheduled departures for one stop, platform and line,
 compact Open-Meteo weather, and a built-in daily phrase. Nonzero signed
-departure offsets are snapshots from the last VVO response. Facing the screen,
-the left button (GPIO21) refreshes both sources. A short press of the middle
-button (BOOT/GPIO0) switches between the main screen and the ten-day forecast
-using saved data without a network request. Hold the middle button for two
-seconds and release it to open Wi-Fi setup. The right button (RST) resets the board.
-Manual and scheduled refreshes retain the selected screen.
+departure offsets are snapshots from the latest VVO response. Facing the screen,
+the left button (GPIO21) refreshes the selected screen. A short press of the
+middle button (BOOT/GPIO0) switches screens and fetches fresh data for the
+destination. Hold the middle button for two seconds and release it to open
+Wi-Fi setup. The right button (RST) resets the board. Scheduled refreshes retain
+the selected screen.
 
 The Firmware Manager template supplies the stop ID, platform, exact line,
 weather label and coordinates, and a Berlin-local `HH:MM` refresh time.
@@ -18,30 +18,21 @@ and 07:00. Stop IDs contain 1–20 digits, platform is 1–32 bytes, line is
 ranges. Invalid configuration leaves the last valid settings active. Wi-Fi
 credentials remain in the board setup.
 
-The two sources fail independently. Weather uses the last matching location
-snapshot. Transit uses a matching snapshot from the same Berlin day only.
-Saved data retains its original update time, including a valid empty transit
-response. A failed clock sync retries after six hours. The first occurrence of a
-repeated Berlin time is used in autumn. A skipped spring time runs at the first
-available local minute.
+The main screen requests current conditions, 12 upcoming hourly slots and today's
+summary alongside transit. The two sources fail independently. The forecast
+screen requests only daily weather for today and the next nine Berlin dates in
+two rows of five. It does not request transit, current conditions or hourly
+weather. Each refresh uses only its new responses. Failed sources show
+Unavailable, and the header shows the latest successful same-day update time.
+The forecast works without first opening the main screen. Older weather caches
+remain untouched and are not used to fill failed requests. A failed clock sync
+retries after six hours. The first occurrence of a repeated Berlin time is used
+in autumn. A skipped spring time runs at the first available local minute.
 
-The forecast shows today and the next nine Berlin dates in two rows of five.
-Its top header follows the main screen's date and update layout, with the
-location below it. The main header shows the latest same-day update time.
-Mixed source states identify the cached source by name. Cached sources are marked Saved.
-Older sources retain their dated stamps below the header. The adjacent update
-time appears only for updates on the current Berlin day.
-It uses the same location and update as the main weather view. Older five-day
-weather caches remain readable. Dates absent from a saved cache appear as
-Unavailable until a successful weather refresh. Saved forecasts are matched
-to the current date as days pass. The new cache is written only after a
-successful response.
-After a successful refresh, older firmware cannot read the larger cache on
-downgrade. Its offline weather remains unavailable until it refreshes online.
 If display memory allocation fails, the board retries once after 30 seconds.
-After a second failure it restores the last displayed screen and waits for a
-button press or the normal scheduled wake. With an invalid clock, it uses the
-clock recovery interval.
+After a second failure the panel retains its last image. The selected screen
+remains active for the next button press or scheduled wake. With an invalid
+clock, the board uses the clock recovery interval.
 
 After connecting to Wi-Fi, the board requests UTC time from the configured
 Firmware Manager with a 300 ms deadline for a valid RTC or 900 ms for an
@@ -56,18 +47,14 @@ transit requests continue to validate TLS certificates.
 Diagnostics record separate transit and weather durations and the clock source.
 Uploads run in a background task after Wi-Fi connects and never block the data
 requests. Older managers accept the stored Stage records as generic events.
-Three markers are saved together before sleep for the next upload. In parallel
-mode both durations begin at dispatch, including task admission and scheduling.
-In sequential mode transit completion marks weather dispatch. Each source
-records its own completion. The updated manager decodes daily-1.3 markers
-and continues to decode daily-1.2 records.
-Daily uses the boot event as its start marker and retains `app_ready` for
-startup timing. Clock and display start/end pairs are recorded normally.
-The first source marker encodes clock source and fetch mode. The legacy
-12-record FIFO can evict clock and display pairs after an intervening updater
-and boot. The final three source markers survive that sequence, matching the
-daily-1.2 retention behavior. Successful wake registration is omitted to leave
-room for the source trace. Wake registration failures are still recorded.
+Daily 1.4 retains the main-screen timing encoding from daily-1.3. Forecast uses
+a distinct weather-start marker and the existing weather-end marker without a
+transit marker. The updated manager decodes daily-1.4. Older managers retain these
+records as generic stages.
+The legacy 12-record FIFO can evict clock and display pairs after an intervening
+updater and boot. Source markers are saved together before sleep. Successful
+wake registration is omitted to leave room for the source trace. Wake
+registration failures are still recorded.
 
 Transit runs in a bounded 12 KiB FreeRTOS task while weather runs on the
 Arduino task. The caller waits for both before using their results or disabling
@@ -84,8 +71,8 @@ button refreshes and cold starts. Record the mode, per-source and startup
 durations, TLS heap and largest block, heap low-water mark, free PSRAM, task
 stack high-water marks and any failures. The heap low-water mark is cumulative
 since boot, so compare fresh boots as well. Serial readings and admission
-checks do not by themselves establish peak overlap safety. Install the updated
-manager to decode the new timing markers.
+checks do not by themselves establish peak overlap safety. Deploy the updated
+manager to decode daily-1.4 timing markers.
 
 Build with `make DailyDashboard` using the root board and partition settings.
 Run `make test-daily-dashboard` with C++11 and ArduinoJson 6.21.5. Set
