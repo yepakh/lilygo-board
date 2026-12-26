@@ -175,6 +175,18 @@ class DailyTests(unittest.TestCase):
         self.assertEqual(mixed[48*960:], fresh[48*960:])
 
     @unittest.skipUnless(DLL.exists(), "Build the native renderer with python simulator/build.py")
+    def test_same_minute_partial_refresh_identifies_saved_source(self):
+        lib = ctypes.CDLL(str(DLL))
+        data = copy.deepcopy(daily_sample.DEFAULT)
+        data["transit_fetched"] = data["weather"]["fetched"] + 5
+        frames = [daily_sample.draw(lib, data, transit, weather)
+                  for transit, weather in (("Fresh", "Fresh"), ("Fresh", "Saved"),
+                                           ("Saved", "Fresh"), ("Saved", "Saved"))]
+        self.assertEqual(len({frame[:48*960] for frame in frames}), 4)
+        for frame in frames[1:]:
+            self.assertEqual(frame[48*960:], frames[0][48*960:])
+
+    @unittest.skipUnless(DLL.exists(), "Build the native renderer with python simulator/build.py")
     def test_forecast_does_not_show_yesterdays_time_beside_today(self):
         lib = ctypes.CDLL(str(DLL))
         data = copy.deepcopy(daily_sample.DEFAULT)

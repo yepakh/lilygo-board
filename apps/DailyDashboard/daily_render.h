@@ -106,7 +106,7 @@ inline void renderDailyHeader(int64_t now, const DailyHeaderTime& header, int ba
     int n = snprintf(text, sizeof text, "%s, %d %s", weatherWeekdayName(weatherWeekday(weatherLocalDay(now))),
                      d.day, weatherMonth(d.month));
     if (n > 0 && size_t(n) < sizeof text && header.transit && header.weather
-        && !dailySameMinute(header.transit, header.weather)) {
+        && (!dailySameMinute(header.transit, header.weather) || header.transitSaved != header.weatherSaved)) {
       WeatherDate t = weatherLocalDate(header.transit), w = weatherLocalDate(header.weather);
       snprintf(text + n, sizeof text - n, " · Transit %02d:%02d%s · Weather %02d:%02d%s%s",
                t.hour, t.minute, header.transitSaved && !header.weatherSaved ? " (Saved)" : "",
