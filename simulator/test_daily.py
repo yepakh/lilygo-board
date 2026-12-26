@@ -139,19 +139,46 @@ class DailyTests(unittest.TestCase):
         data = copy.deepcopy(daily_sample.DEFAULT)
         data["transit_fetched"] = data["weather"]["fetched"]
         main_page = daily_sample.draw(lib, data)
+        main_cached = daily_sample.draw(lib, data, "Saved", "Saved")
         forecast = daily_sample.draw(lib, data, screen=1)
         cached = daily_sample.draw(lib, data, "Saved", "Saved", screen=1)
         no_sources = daily_sample.draw(lib, data, "Unavailable", "Unavailable", screen=1)
         for y in range(48):
             start = y * 960
             self.assertEqual(main_page[start:start+840], forecast[start:start+840])
-            self.assertEqual(main_page[start:start+840], cached[start:start+840])
+            self.assertEqual(main_cached[start:start+840], cached[start:start+840])
         self.assertNotEqual(forecast[:48*960], no_sources[:48*960])
+        self.assertNotEqual(main_page[:48*960], main_cached[:48*960])
+        # A same-minute saved source is represented in the header alone.
+        self.assertEqual(main_page[48*960:], main_cached[48*960:])
+        self.assertEqual(forecast[48*960:], cached[48*960:])
+
+    @unittest.skipUnless(DLL.exists(), "Build the native renderer with python simulator/build.py")
+    def test_distinct_source_ages_remain_visible(self):
+        lib = ctypes.CDLL(str(DLL))
+        data = copy.deepcopy(daily_sample.DEFAULT)
+        separate = daily_sample.draw(lib, data, "Saved", "Saved")
+        same = copy.deepcopy(data)
+        same["transit_fetched"] = same["weather"]["fetched"]
+        together = daily_sample.draw(lib, same, "Saved", "Saved")
+        # The default has transit at 07:00 and weather at 06:00.
+        self.assertNotEqual(separate[:48*960], together[:48*960])
+        self.assertEqual(separate[48*960:], together[48*960:])
+        # Yesterday's weather keeps a dated Saved stamp below the header.
+        same["weather"]["fetched"] -= 86400
+        stale = daily_sample.draw(lib, same, "Saved", "Saved")
+        self.assertNotEqual(stale[78*960:105*960], together[78*960:105*960])
+        mixed = daily_sample.draw(lib, data, "Fresh", "Saved")
+        fresh = daily_sample.draw(lib, data, "Fresh", "Fresh")
+        self.assertNotEqual(mixed[:48*960], separate[:48*960])
+        self.assertNotEqual(mixed[:48*960], fresh[:48*960])
+        self.assertEqual(mixed[48*960:], fresh[48*960:])
 
     @unittest.skipUnless(DLL.exists(), "Build the native renderer with python simulator/build.py")
     def test_forecast_does_not_show_yesterdays_time_beside_today(self):
         lib = ctypes.CDLL(str(DLL))
         data = copy.deepcopy(daily_sample.DEFAULT)
+        data["transit_fetched"] = data["weather"]["fetched"]
         # 07:00 Berlin on 20 December to 00:01 Berlin on 21 December.
         data["now"] += 17 * 3600 + 60
         missing = daily_sample.draw(lib, data, "Unavailable", "Unavailable", screen=1)
@@ -171,6 +198,7 @@ class DailyTests(unittest.TestCase):
     def test_independent_sources_and_edge_layouts(self):
         lib = ctypes.CDLL(str(DLL))
         data = copy.deepcopy(daily_sample.DEFAULT)
+        data["transit_fetched"] = data["weather"]["fetched"]
         fresh = daily_sample.draw(lib, data)
         no_bus = daily_sample.draw(lib, data, "Unavailable", "Fresh")
         no_weather = daily_sample.draw(lib, data, "Fresh", "Unavailable")

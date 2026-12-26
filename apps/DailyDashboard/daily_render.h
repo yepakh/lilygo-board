@@ -77,16 +77,46 @@ inline void dailyQuote(int64_t now) {
   if (*phrase.attribution) dailyFitted(206, y - 3, phrase.attribution, 43, 342, 1);
 }
 
+struct DailyHeaderTime {
+  int64_t transit, weather;
+  bool transitSaved, weatherSaved;
+};
+
+inline bool dailySameMinute(int64_t a, int64_t b) {
+  return weatherClockValid(a) && weatherClockValid(b) && a / 60 == b / 60;
+}
+
+// Only a timestamp from today's Berlin date belongs beside today's date.
+inline void dailyConsiderHeader(DailyHeaderTime& header, int64_t stamp, DailySource view, int64_t now, bool weather) {
+  if (view == DailySource::Unavailable || !weatherClockValid(now) || !weatherClockValid(stamp)
+      || weatherLocalDay(stamp) != weatherLocalDay(now)) return;
+  if (weather) { header.weather = stamp; header.weatherSaved = view == DailySource::Saved; }
+  else { header.transit = stamp; header.transitSaved = view == DailySource::Saved; }
+}
+
+inline bool dailyPanelStampNeeded(int64_t stamp, DailySource view, const DailyHeaderTime& header, bool weather) {
+  return view != DailySource::Unavailable && !dailySameMinute(stamp, weather ? header.weather : header.transit);
+}
+
 // Both screens use the same local date and update text in the top header.
-inline void renderDailyHeader(int64_t now, int64_t updated, int battery, bool forecast) {
+inline void renderDailyHeader(int64_t now, const DailyHeaderTime& header, int battery, bool forecast) {
   char text[80];
   if (weatherClockValid(now)) {
     WeatherDate d = weatherLocalDate(now);
-    if (updated) {
-      WeatherDate u = weatherLocalDate(updated);
-      snprintf(text, sizeof text, "%s, %d %s · Updated %02d:%02d",
-               weatherWeekdayName(weatherWeekday(weatherLocalDay(now))), d.day, weatherMonth(d.month), u.hour, u.minute);
-    } else snprintf(text, sizeof text, "%s, %d %s", weatherWeekdayName(weatherWeekday(weatherLocalDay(now))), d.day, weatherMonth(d.month));
+    int n = snprintf(text, sizeof text, "%s, %d %s", weatherWeekdayName(weatherWeekday(weatherLocalDay(now))),
+                     d.day, weatherMonth(d.month));
+    if (n > 0 && size_t(n) < sizeof text && header.transit && header.weather
+        && !dailySameMinute(header.transit, header.weather)) {
+      WeatherDate t = weatherLocalDate(header.transit), w = weatherLocalDate(header.weather);
+      snprintf(text + n, sizeof text - n, " · Transit %02d:%02d%s · Weather %02d:%02d%s%s",
+               t.hour, t.minute, header.transitSaved && !header.weatherSaved ? " (Saved)" : "",
+               w.hour, w.minute, header.weatherSaved && !header.transitSaved ? " (Saved)" : "",
+               header.transitSaved && header.weatherSaved ? " · Saved" : "");
+    } else if (n > 0 && size_t(n) < sizeof text && (header.transit || header.weather)) {
+      WeatherDate u = weatherLocalDate(header.transit ? header.transit : header.weather);
+      snprintf(text + n, sizeof text - n, " · Updated %02d:%02d%s", u.hour, u.minute,
+               header.transitSaved || header.weatherSaved ? " · Saved" : "");
+    }
   } else strcpy(text, "Clock unavailable");
   dailyFitted(29, 39, text, 54, 700);
   // Leave extra space before the percentage on the forecast screen.
@@ -101,12 +131,12 @@ inline void renderDailyHeader(int64_t now, int64_t updated, int battery, bool fo
 }
 
 inline void renderDailyForecast(const DailySettings& settings, const DailyWeather* weather,
-                                DailySource view, int64_t now, int battery, int64_t updated) {
+                                DailySource view, int64_t now, int battery, const DailyHeaderTime& header) {
   char text[80];
-  renderDailyHeader(now, updated, battery, true);
+  renderDailyHeader(now, header, battery, true);
   dailyFitted(29, 76, settings.location.name, 55, 400, 0, true);
-  if (weather && view == DailySource::Saved) {
-    dailyStamp(text, sizeof text, weather->snapshot.fetched, "Saved");
+  if (weather && dailyPanelStampNeeded(weather->snapshot.fetched, view, header, true)) {
+    dailyStamp(text, sizeof text, weather->snapshot.fetched, view == DailySource::Saved ? "Saved" : "Updated");
     dailyFitted(934, 76, text, 42, 221, 2);
   }
   dailyRule(28, 88, 905);
@@ -145,18 +175,14 @@ inline void renderDaily(const DailySettings& settings, const DailyTransit* trans
                         const WeatherSnapshot* weather, DailySource weatherView, int64_t now, int battery,
                         int screen = 0, const DailyWeather* forecast = nullptr) {
   char text[80], a[24], b[24];
-  int64_t updated = 0;
-  if (transit && transitView == DailySource::Fresh) updated = transit->fetched;
-  if (weather && weatherView == DailySource::Fresh && weather->fetched > updated) updated = weather->fetched;
+  DailyHeaderTime header{};
   if (screen == 1) {
-    // The forecast header describes the weather snapshot. Older snapshots
-    // retain their dated Saved timestamp on the location row.
-    int64_t forecastUpdated = weather && weatherView != DailySource::Unavailable ? weather->fetched : 0;
-    if (!weatherClockValid(now) || !weatherClockValid(forecastUpdated)
-        || weatherLocalDay(forecastUpdated) != weatherLocalDay(now)) forecastUpdated = 0;
-    renderDailyForecast(settings, forecast, weatherView, now, battery, forecastUpdated); return;
+    if (weather) dailyConsiderHeader(header, weather->fetched, weatherView, now, true);
+    renderDailyForecast(settings, forecast, weatherView, now, battery, header); return;
   }
-  renderDailyHeader(now, updated, battery, false);
+  if (transit) dailyConsiderHeader(header, transit->fetched, transitView, now, false);
+  if (weather) dailyConsiderHeader(header, weather->fetched, weatherView, now, true);
+  renderDailyHeader(now, header, battery, false);
   dailyVertical(411, 66, 449, 0);
   dailyRule(26, 118, 359);
   dailyRule(26, 375, 359, 0);
@@ -189,15 +215,15 @@ inline void renderDaily(const DailySettings& settings, const DailyTransit* trans
       }
     }
   }
-  if (transit && transitView == DailySource::Saved) {
-    dailyStamp(text, sizeof text, transit->fetched, "Saved");
+  if (transit && dailyPanelStampNeeded(transit->fetched, transitView, header, false)) {
+    dailyStamp(text, sizeof text, transit->fetched, transitView == DailySource::Saved ? "Saved" : "Updated");
     dailyFitted(383, 369, text, 40, 170, 2);
   }
   dailyQuote(now);
 
   dailyFitted(438, 93, settings.location.name, 88, 257, 0, true);
-  if (weather && weatherView == DailySource::Saved) {
-    dailyStamp(text, sizeof text, weather->fetched, "Saved");
+  if (weather && dailyPanelStampNeeded(weather->fetched, weatherView, header, true)) {
+    dailyStamp(text, sizeof text, weather->fetched, weatherView == DailySource::Saved ? "Saved" : "Updated");
     dailyFitted(934, 91, text, 42, 221, 2);
   }
   if (!weather || weatherView == DailySource::Unavailable) {
