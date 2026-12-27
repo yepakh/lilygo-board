@@ -2,6 +2,12 @@
 #include <DiagnosticsQueue.h>
 #include "daily_clock.h"
 
+inline DiagnosticDetail dailyClockDetail(DailyClockSource source) {
+  if (source == DailyClockSource::Manager) return DiagnosticDetail::ClockManagerEnd;
+  if (source == DailyClockSource::Rtc) return DiagnosticDetail::ClockRtc;
+  return DiagnosticDetail::ClockNtpEnd;
+}
+
 // The first source marker carries the clock source and fetch mode. Three
 // markers survive the legacy updater's FIFO eviction, like daily-1.2.
 inline DiagnosticDetail dailySourceStartDetail(DailyClockSource source, bool parallel) {

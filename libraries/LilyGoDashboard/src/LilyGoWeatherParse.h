@@ -25,7 +25,7 @@ inline bool weatherTimestamp(JsonVariantConst value, int64_t& out) {
   return weatherClockValid(out);
 }
 
-inline bool parseWeather(JsonObjectConst root, int64_t now, WeatherSnapshot& output) {
+inline bool parseWeather(JsonObjectConst root, int64_t now, WeatherSnapshot& output, bool todayOnly = false) {
   if (!weatherClockValid(now) || !root["utc_offset_seconds"].is<int>()) return false;
   int offset = root["utc_offset_seconds"].as<int>();
   if (offset != 3600 && offset != 7200) return false;
@@ -71,20 +71,22 @@ inline bool parseWeather(JsonObjectConst root, int64_t now, WeatherSnapshot& out
   JsonArrayConst da[7];
   for (int i = 0; i < 7; ++i) {
     da[i] = daily[dayNames[i]].as<JsonArrayConst>();
+    if (todayOnly && i == 6) continue;
     if (da[i].isNull() || da[i].size() != da[0].size()) return false;
   }
-  if (da[0].size() < weatherDays + 1) return false;
+  if (da[0].size() < size_t(todayOnly ? 1 : weatherDays + 1)) return false;
   int64_t today = weatherLocalDay(now);
-  for (int i = 0; i <= weatherDays; ++i) {
+  for (int i = 0; i <= (todayOnly ? 0 : weatherDays); ++i) {
     int64_t stamp;
     if (!weatherTimestamp(da[0][i], stamp)) return false;
     // Open-Meteo uses the request's fixed UTC offset for daily timestamps.
     WeatherDate d = weatherUtcDate(stamp + offset);
     if (weatherCivilDays(d.year, d.month, d.day) != today + i) return false;
-    int16_t hi, lo, ahi, alo, rain, code;
+    int16_t hi, lo, ahi, alo, rain, code = weatherUnknown;
     if (!weatherArrayField(da[1], i, -120, 100, hi) || !weatherArrayField(da[2], i, -120, 100, lo)
         || !weatherArrayField(da[3], i, -140, 120, ahi) || !weatherArrayField(da[4], i, -140, 120, alo)
-        || !weatherArrayField(da[5], i, 0, 100, rain) || !weatherArrayField(da[6], i, 0, 99, code)) return false;
+        || !weatherArrayField(da[5], i, 0, 100, rain)
+        || (!todayOnly && !weatherArrayField(da[6], i, 0, 99, code))) return false;
     if (hi == weatherUnknown && lo == weatherUnknown && rain == weatherUnknown && code == weatherUnknown) return false;
     if (i == 0) {
       result.high = hi; result.low = lo; result.apparentHigh = ahi;

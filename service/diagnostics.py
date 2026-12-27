@@ -120,11 +120,13 @@ def clear(db, board):
 def display_event(event):
     # Daily uses legacy Stage records in NVS and on the wire so an older
     # updater can safely send them after a reset. Decode only that app version.
-    if event['app'] != 'other' or event['app_version'] not in ('daily-1.2', 'daily-1.3'):
+    if event['app'] != 'other' or event['app_version'] not in ('daily-1.2', 'daily-1.3', 'daily-1.4'):
         return event
     if event['type'] != 'stage':
         return event
-    if event['app_version'] == 'daily-1.3' and event['outcome'] == 'none':
+    if event['app_version'] == 'daily-1.4' and (event['outcome'], event['code']) == ('none', 'verification'):
+        return {**event, 'type': 'weather_start', 'code': 'none'}
+    if event['app_version'] in ('daily-1.3', 'daily-1.4') and event['outcome'] == 'none':
         starts = {
             'none': ('manager', 'parallel'), 'storage': ('rtc', 'parallel'), 'timeout': ('ntp', 'parallel'),
             'other': ('manager', 'sequential'), 'network': ('rtc', 'sequential'), 'http': ('ntp', 'sequential'),

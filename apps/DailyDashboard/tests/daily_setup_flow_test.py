@@ -8,7 +8,7 @@ SETUP = SOURCE.split("void setup() {", 1)[1].split("void loop()", 1)[0]
 
 class DailySetupFlowTests(unittest.TestCase):
     def test_boot_is_the_daily_start_marker(self):
-        self.assertIn('diagnosticBegin(DiagnosticApp::Other, nullptr, "daily-1.3")', SETUP)
+        self.assertIn('diagnosticBegin(DiagnosticApp::Other, nullptr, "daily-1.4")', SETUP)
         self.assertNotIn("diagnosticRecord(DiagnosticType::AppStart)", SETUP)
         self.assertIn("diagnosticRecord(DiagnosticType::AppReady", SETUP)
 
@@ -26,8 +26,22 @@ class DailySetupFlowTests(unittest.TestCase):
     def test_short_middle_press_retains_screen_without_setup(self):
         middle = SETUP.split("if (action == DailyButtonAction::NextScreen)", 1)[1]
         short = middle.split("if (!weatherWaitForBoot", 1)[0]
-        self.assertRegex(short, r"screenIndex\s*=\s*dailyNextScreen\(screenIndex\);\s*sleepDaily\(\);\s*return;")
+        self.assertRegex(short, r"screenIndex\s*=\s*dailyNextScreen\(screenIndex\);")
         self.assertNotIn("configureDailyBoard", short)
+        self.assertIn("diagnosticRecord(DiagnosticType::WifiStart)", SETUP)
+        self.assertIn("screenIndex == 1", SETUP)
+        self.assertIn("fetchDailyWeather(settings.location, 1, freshWeather)", SETUP)
+        self.assertIn("fetchDailyWeather(settings.location, 0, freshWeather)", SETUP)
+        self.assertLess(SETUP.index("dailyRefreshWeatherOnly("), SETUP.index("renderDaily("))
+        self.assertNotIn("loadDailyWeather(", SETUP)
+        self.assertNotIn("loadDailyTransit(", SETUP)
+        self.assertLess(SETUP.index("renderDaily("), SETUP.index("showPage();"))
+        self.assertIn("dailyRetryAllocation(allocationRetried)", SETUP)
+        self.assertIn("sleepDaily(retry);", SETUP)
+        self.assertIn("if (!timer || scheduled) allocationRetried = false;", SETUP)
+        self.assertIn("shownScreenIndex = screenIndex;", SETUP)
+        self.assertIn("sleepDaily(true);", SETUP)
+        self.assertNotIn("switchOnly", SETUP)
 
     def test_saved_and_exit_restart(self):
         configure = SOURCE.split("void configureDailyBoard() {", 1)[1].split("void sleepDailyTouch()", 1)[0]

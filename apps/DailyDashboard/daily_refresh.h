@@ -5,6 +5,15 @@
 enum class DailyRefreshStep { TransitStart, TransitEnd, WeatherStart, WeatherEnd };
 struct DailyRefreshResult { bool transit, weather; };
 
+// Forecast has no transit request or transit timing markers.
+template<class Clock, class Weather, class Report>
+bool dailyRefreshWeatherOnly(Clock now, Weather weather, Report report) {
+  report(DailyRefreshStep::WeatherStart, false, now(), false);
+  bool ok = weather();
+  report(DailyRefreshStep::WeatherEnd, ok, now(), false);
+  return ok;
+}
+
 // Conservative admission limits for two TLS clients and the transit task.
 // Actual TLS allocations can still fail, so each source retains its own result.
 inline bool dailyParallelMemoryAvailable(size_t internal, size_t largest, size_t psram) {
@@ -46,14 +55,4 @@ DailyRefreshResult dailyRefreshSources(Clock now, Transit transit, Weather weath
   }
   for (const auto& mark : marks) report(mark.step, mark.ok, mark.time, parallel);
   return {t.ok, w.ok};
-}
-
-// Keep a matching saved snapshot when its source fails. Successful empty
-// snapshots are still saved and displayed as fresh.
-template<class Snapshot, class Save>
-bool dailyUseSnapshot(bool saved, bool updated, Snapshot& current, const Snapshot& fresh, Save save) {
-  if (!updated) return saved;
-  save(fresh);
-  current = fresh;
-  return true;
 }

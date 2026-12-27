@@ -169,6 +169,40 @@ class DiagnosticsTests(unittest.TestCase):
         old = event(app='other', app_version='daily-1.1', type='stage', outcome='ok', code='network')
         self.assertEqual(diagnostics.display_event(old), old)
 
+    def test_daily_forecast_only_has_no_transit_timing(self):
+        rows = [event(i, app='other', app_version='daily-1.4', type='stage',
+                      elapsed_ms=elapsed, outcome=outcome, code=code)
+                for i, (elapsed, outcome, code) in enumerate([
+                    (100, 'none', 'verification'), (350, 'ok', 'http')])]
+        self.ingest('AABBCCDDEEFF', rows)
+        summary = diagnostics.timeline(self.db, 'AABBCCDDEEFF')['summary']
+        self.assertEqual(summary['weather_ms'], {'count': 1, 'average': 250})
+        self.assertEqual(summary['transit_ms']['count'], 0)
+        self.assertEqual(diagnostics.display_event({**rows[0], 'app_version': 'daily-1.3'})['type'], 'stage')
+
+    def test_daily_forecast_records_clock_source_without_transit(self):
+        for code, source in [('invalid', 'manager'), ('storage', 'rtc'), ('timeout', 'ntp')]:
+            with self.subTest(source=source):
+                rows = [event(i, app='other', app_version='daily-1.4', type='stage',
+                              elapsed_ms=elapsed, outcome=outcome, code=detail)
+                        for i, (elapsed, outcome, detail) in enumerate([
+                            (50, 'ok', code), (100, 'none', 'verification'), (350, 'ok', 'http')])]
+                result = diagnostics.summary(rows)
+                self.assertEqual(result['clock_sources'][source], 1)
+                self.assertEqual(result['transit_ms']['count'], 0)
+                self.assertEqual(result['weather_ms'], {'count': 1, 'average': 250})
+
+    def test_daily_14_main_keeps_parallel_and_sequential_source_timings(self):
+        for code in ('none', 'storage', 'timeout', 'other', 'network', 'http'):
+            with self.subTest(code=code):
+                rows = [event(i, app='other', app_version='daily-1.4', type='stage',
+                              elapsed_ms=elapsed, outcome=outcome, code=detail)
+                        for i, (elapsed, outcome, detail) in enumerate([
+                            (100, 'none', code), (200, 'ok', 'network'), (350, 'ok', 'http')])]
+                result = diagnostics.summary(rows)
+                self.assertEqual(result['transit_ms'], {'count': 1, 'average': 100})
+                self.assertEqual(result['weather_ms'], {'count': 1, 'average': 250 if code in ('none', 'storage', 'timeout') else 150})
+
     def test_daily_shared_boundaries_measure_each_source(self):
         rows = [event(i, app='other', app_version='daily-1.2', type='stage',
                       elapsed_ms=elapsed, outcome=outcome, code=code)

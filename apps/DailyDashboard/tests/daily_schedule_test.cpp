@@ -23,7 +23,8 @@ int main() {
   assert(dailyRefreshTarget(weatherCivilDays(2026, 12, 31), 1439) == utc(2026, 12, 31, 22, 59));
   assert(dailySchedule(utc(2026, 12, 31, 23), 0, -1).target == utc(2027, 1, 1, 23));
   assert(!dailySchedule(utc(2026, 1, 1), 1440, -1).clockValid);
-  assert(dailyNextScreen(0) == 0);
+  assert(dailyNextScreen(0) == 1 && dailyNextScreen(1) == 0);
+  assert(dailyNextScreen(-1) == 0 && dailyNextScreen(2) == 0);
 
   assert(dailyPhraseCount == 366);
   std::set<std::string> phrases;

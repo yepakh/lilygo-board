@@ -52,7 +52,8 @@ extern "C" __declspec(dllexport) unsigned char* draw_daily(
     int battery, int transitView, int weatherView, long long now, long long transitFetched,
     long long weatherFetched, const char* stop, const char* location, const char* line,
     int count, const long long* departures, const int* deltas, const int* known,
-    const int* current, const int* today, const long long* times, const int* hours) {
+    const int* current, const int* today, const long long* times, const int* hours,
+    int screen, const int* forecast) {
  static uint8_t frame[EPD_WIDTH*EPD_HEIGHT/2], scratch[EPD_WIDTH*stripHeight/2];
  page=frame; strip=scratch; memset(page,255,sizeof frame);
  DailySettings settings=defaultDailySettings();
@@ -63,13 +64,16 @@ extern "C" __declspec(dllexport) unsigned char* draw_daily(
  transit.count=max(0,min(count,dailyDepartureCount));
  for (int i=0;i<transit.count;i++)
    transit.departures[i]={departures[i],int16_t(deltas[i]),known[i]!=0};
- WeatherSnapshot weather{}; weather.fetched=weatherFetched;
+ DailyWeather dailyWeather{};
+ WeatherSnapshot& weather=dailyWeather.snapshot; weather.fetched=weatherFetched;
  weather.current={int16_t(current[0]),int16_t(current[1]),int16_t(current[2]),int16_t(current[3])};
  weather.high=today[0]; weather.low=today[1]; weather.apparentHigh=today[2];
  weather.apparentLow=today[3]; weather.precipitation=today[4];
  for(int i=0;i<weatherHours;i++) weather.hours[i]={times[i],int16_t(hours[4*i]),int16_t(hours[4*i+1]),int16_t(hours[4*i+2]),int16_t(hours[4*i+3])};
+ for(int i=0;i<dailyForecastDays;i++) dailyWeather.forecast[i]={forecast[5*i],int16_t(forecast[5*i+1]),int16_t(forecast[5*i+2]),int16_t(forecast[5*i+3]),int16_t(forecast[5*i+4])};
  auto tv=static_cast<DailySource>(transitView), wv=static_cast<DailySource>(weatherView);
  renderDaily(settings,tv==DailySource::Unavailable?nullptr:&transit,tv,
-             wv==DailySource::Unavailable?nullptr:&weather,wv,now,battery);
+             wv==DailySource::Unavailable?nullptr:&weather,wv,now,battery,screen,
+             wv==DailySource::Unavailable?nullptr:&dailyWeather);
  return page;
 }

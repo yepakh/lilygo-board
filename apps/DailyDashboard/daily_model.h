@@ -25,7 +25,7 @@ struct DailyTransit {
   DailyDeparture departures[dailyDepartureCount];
 };
 enum class DailySource { Fresh, Saved, Unavailable };
-constexpr int dailyScreenCount = 1;
+constexpr int dailyScreenCount = 2;
 inline int dailyNextScreen(int current) {
   return current >= 0 && current < dailyScreenCount ? (current + 1) % dailyScreenCount : 0;
 }

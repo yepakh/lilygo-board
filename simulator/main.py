@@ -29,6 +29,7 @@ def renderer_needs_build():
                repo / "libraries/LilyGoDashboard/src/LilyGoWeatherModel.h",
                repo / "libraries/LilyGoDashboard/src/LilyGoBusPolicy.h",
                repo / "apps/DailyDashboard/daily_render.h", repo / "apps/DailyDashboard/daily_model.h",
+                 repo / "apps/DailyDashboard/daily_weather.h",
                repo / "apps/DailyDashboard/daily_schedule.h", repo / "apps/DailyDashboard/daily_phrases.h")
     return any(path.exists() and path.stat().st_mtime > dll.stat().st_mtime for path in sources)
 
@@ -86,6 +87,7 @@ class BoardSimulator:
         self.offline = tk.BooleanVar(value=False)
         self.weather_view = tk.StringVar(value="Fresh")
         self.daily_data = daily_sample.load()
+        self.daily_screen = 0
         self.transit_view = tk.StringVar(value="Fresh")
         self.daily_weather_view = tk.StringVar(value="Fresh")
         self.app_choice = tk.StringVar(value=self.app)
@@ -122,7 +124,7 @@ class BoardSimulator:
         daily_controls = ttk.Frame(root); daily_controls.pack(pady=5)
         for title, variable in (("Transit", self.transit_view), ("Weather", self.daily_weather_view)):
             ttk.Label(daily_controls, text=title).pack(side="left", padx=3)
-            choice = ttk.Combobox(daily_controls, textvariable=variable, values=("Fresh", "Saved", "Unavailable"), state="readonly", width=12)
+            choice = ttk.Combobox(daily_controls, textvariable=variable, values=("Fresh", "Unavailable"), state="readonly", width=12)
             choice.pack(side="left", padx=4)
             choice.bind("<<ComboboxSelected>>", lambda e: self.refresh())
         ttk.Button(controls, text="Edit sample data", command=self.edit).pack(side="left")
@@ -165,10 +167,11 @@ class BoardSimulator:
     def refresh(self):
         try:
             if self.app == "Daily":
-                views = [self.transit_view.get(), self.daily_weather_view.get()]
-                if self.offline.get():
-                    views = ["Saved" if view == "Fresh" else view for view in views]
-                self.show_grayscale(daily_sample.draw(self.lib, self.daily_data, *views))
+                # Each refresh represents a new request for the selected screen.
+                views = daily_sample.request_views(self.daily_screen, self.transit_view.get(),
+                                                   self.daily_weather_view.get(), self.offline.get())
+                self.show_grayscale(daily_sample.draw(self.lib, self.daily_data, *views,
+                                                       screen=self.daily_screen))
                 return
             if self.app == "Weather":
                 self.refresh_weather()
@@ -197,7 +200,8 @@ class BoardSimulator:
         if self.app == "Daily" and name == "BOOT":
             self.root.after_cancel(self.timer)
             if not self.held:
-                self.daily_screen = 0  # Daily currently has one screen.
+                self.daily_screen = 1 - self.daily_screen
+                self.refresh()
             self.status.set(self.sleep_status())
             return
         if name == "GPIO21":
@@ -205,7 +209,9 @@ class BoardSimulator:
                 self.root.after_cancel(self.timer)
                 if self.held: return
                 if self.app == "Transit": self.stop ^= 1
-        elif name == "RESET": self.stop = 0
+        elif name == "RESET":
+            self.stop = 0
+            self.daily_screen = 0
         self.refresh()
         self.status.set(self.sleep_status())
     def edit(self):
@@ -219,12 +225,13 @@ class BoardSimulator:
             try:
                 value=json.loads(text.get("1.0", "end"))
                 if daily:
-                    daily_sample.validate(value)
+                    daily_sample.save_sample(HERE / daily_sample.DEFAULT_FILE, value)
                 elif weather:
                     weather_sample.validate(value)
+                    WEATHER_DATA.write_text(json.dumps(value, indent=2, ensure_ascii=False), encoding="utf-8")
                 else:
                     validate_sample_data(value)
-                (HERE / daily_sample.DEFAULT_FILE if daily else WEATHER_DATA if weather else DATA).write_text(json.dumps(value, indent=2, ensure_ascii=False), encoding="utf-8")
+                    DATA.write_text(json.dumps(value, indent=2, ensure_ascii=False), encoding="utf-8")
                 if daily: self.daily_data = value
                 elif weather: self.weather_data = value
                 else: self.data = value
